@@ -16,16 +16,16 @@
   "sha": "2878d13c3d627e8634d3ab2431037e82ee2914c8"
  },
  "commaai/openpilot@master:openpilot/selfdrive/navigation": {
-  "date": "2026-10-12T00:49:50Z",
-  "sha": "4c362ca3272c7418a068d43c402c84bd0544f35a"
+  "date": "2026-11-28T20:57:26Z",
+  "sha": "cd230febd62ec00fdadbc206d79548d46a00e54a"
  },
  "dirkpetersen/pnw-pilot@3pnw:system/location_services": {
   "date": "2026-07-13T01:16:44Z",
   "sha": "e65b671d893dbfebccadd0fedc93e839ebe31bd2"
  },
  "sunnypilot/sunnypilot@master:openpilot/selfdrive/navigation": {
-  "date": "2026-10-12T00:49:50Z",
-  "sha": "4c362ca3272c7418a068d43c402c84bd0544f35a"
+  "date": "2026-11-28T20:57:26Z",
+  "sha": "cd230febd62ec00fdadbc206d79548d46a00e54a"
  },
  "sunnypilot/sunnypilot@master:openpilot/sunnypilot/navd": {
   "date": "2026-08-14T19:35:10Z",
