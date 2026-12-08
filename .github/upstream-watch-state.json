@@ -32,27 +32,27 @@
   "sha": "7461f70fdb6471eb84561393f1a28e39f0c3f00d"
  },
  "xnor-tech/opendbc@master-xnor:opendbc/car/tesla": {
-  "date": "2026-08-14T14:41:41Z",
-  "sha": "3f86206a13c3181f0224e8f1424b836592e2b2d2"
+  "date": "2026-12-07T09:58:12Z",
+  "sha": "6a566acb486380cee3985d27a9992dce3656dae5"
  },
  "xnor-tech/opendbc@master-xnor:opendbc/safety/modes": {
-  "date": "2026-08-14T14:41:41Z",
-  "sha": "3f86206a13c3181f0224e8f1424b836592e2b2d2"
+  "date": "2026-12-07T09:58:12Z",
+  "sha": "6a566acb486380cee3985d27a9992dce3656dae5"
  },
  "xnor-tech/openpilot@xnor-dev:opendbc_repo": {
-  "date": "2026-08-14T14:50:43Z",
-  "sha": "4f3da998b1678f7d452d5c2e213cb6a73dc34fae"
+  "date": "2026-12-07T10:04:59Z",
+  "sha": "1346a3ab2c0e0b19b8ea457870432b587b1fa9f2"
  },
  "xnor-tech/openpilot@xnor-dev:openpilot/common/hardware/comma/agnos.py": {
-  "date": "2026-08-08T01:49:27Z",
-  "sha": "cbda3f7994322ed40b428ea49c5bd868ff018700"
+  "date": "2026-11-29T04:34:39Z",
+  "sha": "620e0d698dd2174e699e1fd9125d2f918abbde34"
  },
  "xnor-tech/openpilot@xnor-dev:openpilot/selfdrive/pandad": {
-  "date": "2026-08-14T19:53:01Z",
-  "sha": "b0ff294feb3e39f252deedca0e45b84ceb6545f6"
+  "date": "2026-12-07T10:29:46Z",
+  "sha": "93da29c105b45ad4ed779afd5128afd0a95e0ddb"
  },
  "xnor-tech/openpilot@xnor-dev:panda": {
-  "date": "2026-08-15T09:53:25Z",
-  "sha": "44be035782288ed94d1a15116907cc08c0a7c83d"
+  "date": "2026-12-07T15:17:35Z",
+  "sha": "1568ecc19d78644fb35a8cf9219bd187b4847ff7"
  }
 }
