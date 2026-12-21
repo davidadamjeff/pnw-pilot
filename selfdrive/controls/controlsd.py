@@ -15,6 +15,7 @@ from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.coopsteer_pnw import CoopSteerShadow, telemetry_fields as coop_telemetry_fields
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, lat_accel_limit, MIN_SPEED
+from openpilot.selfdrive.controls.lib.pnw_vehicle import LaneChangeLateral  # lcsmooth-se
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle
 from openpilot.selfdrive.controls.lib.lane_centering import LaneCenteringController
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
@@ -114,6 +115,7 @@ class Controls:
     # Enabled BY DEFAULT (see the "DisableLaneCentering" read below in state_control) — the escape
     # hatch is the UI toggle, not this constructor. Tuning is a hot-reloaded JSON file, not Params.
     self.lane_centering = LaneCenteringController()
+    self.lc_lateral = LaneChangeLateral()  # lcsmooth-se
     # DisableLaneCentering is read at ~1 Hz, not every 100 Hz control tick (see
     # _read_lane_centering_enabled below) — a Params() disk read on every frame is unnecessary
     # here since a toggle flip only needs to take effect within about a second.
@@ -387,6 +389,11 @@ class Controls:
       except Exception:
         pass
 
+    # lcsmooth-se: gentler sideways motion while the model changes lanes.
+    lc_active = CC.latActive and model_v2.meta.laneChangeState in (LaneChangeState.laneChangeStarting,
+                                                                    LaneChangeState.laneChangeFinishing)
+    new_desired_curvature = self.lc_lateral.update(lc_active, CS.vEgo, new_desired_curvature,
+                                                   self.desired_curvature, DT_CTRL)
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
     lat_delay = self.sm["liveDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 

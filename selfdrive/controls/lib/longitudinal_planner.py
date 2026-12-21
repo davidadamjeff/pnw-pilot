@@ -309,6 +309,10 @@ class LongitudinalPlanner:
                                                 v_ego, getattr(self, "_t_follow_used", 1.45))
       if soft_floor is not None:
         output_a_target_mpc = max(output_a_target_mpc, soft_floor)
+      # lcroll-se: roll in behind a new-lane car instead of braking to rebuild the gap.
+      lcr_floor = self.veh.lane_change_roll_floor(sm['radarState'].leadOne if sm.alive['radarState'] else None, v_ego)
+      if lcr_floor is not None:
+        output_a_target_mpc = max(output_a_target_mpc, lcr_floor)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 

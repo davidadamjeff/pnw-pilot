@@ -86,6 +86,45 @@ _SOFT_MARGIN = 0.5                   # m/s^2
 _SOFT_MIN_ROOM = 10.0                # m, below this the floor is off (MPC brakes freely)
 _SOFT_LEAD_HARD_BRAKE = -2.5         # m/s^2 filtered aLeadK: lead braking this hard -> floor off
 
+# lcroll-se: during a lane change and _LCM_HOLD_S after, roll in behind a car in the new lane instead
+# of braking to rebuild the gap (Tesla Autopilot does this; 2026-12-21 it held -0.2 m/s^2 with a
+# 0.87 s gap while openpilot braked -1.1..-2.5). Braking is limited to what keeps >= _LCR_MIN_T s of
+# gap (x _LCR_K), never below _LCR_BASE. Off when the lead brakes hard or the room is too small.
+_LCR_MIN_T = 0.5                     # s, gap kept at minimum
+_LCR_K = 1.3
+_LCR_BASE = 0.3                      # m/s^2, mildest floor
+_LCR_MIN_ROOM = 5.0                  # m
+_LCR_LEAD_HARD_BRAKE = -1.5          # m/s^2 aLeadK (vision noise reaches -1.3)
+
+
+class LaneChangeLateral:
+  """lcsmooth-se: gentler sideways motion during a lane change (openpilot peaked 2-2.9 m/s^2 at
+  115-130 km/h, Tesla Autopilot 1.0-1.5). While active, curvature may move from the value held when the
+  change began by at most max_lat_accel (requested; the car turns ~1.6x what is requested by the
+  angle estimate, so 0.9 here is ~1.4 m/s^2 by steering angle, Tesla's level) / v^2, and change at most max_jerk / v^2 per second."""
+
+  def __init__(self, max_lat_accel: float = 0.9, max_jerk: float = 1.5) -> None:
+    self.max_lat_accel = max_lat_accel
+    self.max_jerk = max_jerk
+    self.ref = None
+
+  def update(self, active: bool, v_ego: float, new_curvature: float, prev_curvature: float, dt: float) -> float:
+    try:
+      v = max(float(v_ego), 1.0)
+      k_new, k_prev = float(new_curvature), float(prev_curvature)
+    except (TypeError, ValueError):
+      self.ref = None
+      return new_curvature
+    if not active or v < 15.0 or not (math.isfinite(k_new) and math.isfinite(k_prev)):
+      self.ref = None
+      return new_curvature
+    if self.ref is None:
+      self.ref = k_prev
+    rate = self.max_jerk / v ** 2 * dt
+    k = min(max(k_new, k_prev - rate), k_prev + rate)
+    dev = self.max_lat_accel / v ** 2
+    return min(max(k, self.ref - dev), self.ref + dev)
+
 # standstillsoft2pnw: the launch accel ramp rises to this ceiling by launch_v (slightly above the stock
 # ~2.0 m/s^2 max so the cap never binds the normal accel envelope at/after launch_v).
 _LAUNCH_TOP = 2.5
@@ -1064,3 +1103,22 @@ class PnwVehicle:
       return None
     a_needed = closing * closing / (2.0 * room)
     return -(_SOFT_K * a_needed + _SOFT_MARGIN)
+
+  def lane_change_roll_floor(self, lead, v_ego: float) -> float | None:
+    """lcroll-se: braking floor (m/s^2, negative) inside the lane-change window, or None.
+    Uses the window kept by lane_change_t_follow (call that first in the same tick)."""
+    if self._lcm_hold <= 0.0:
+      return None
+    try:
+      if lead is None or not bool(lead.status):
+        return None
+      v, d, vl, al = float(v_ego), float(lead.dRel), float(lead.vLeadK), float(lead.aLeadK)
+    except (AttributeError, TypeError, ValueError):
+      return None
+    if not all(math.isfinite(x) for x in (v, d, vl, al)) or v < _CHASE_MIN_V or al < _LCR_LEAD_HARD_BRAKE:
+      return None
+    room = d - (_LCR_MIN_T * vl + _LCM_STOP_DISTANCE)
+    if room < _LCR_MIN_ROOM:
+      return None
+    closing = max(v - vl, 0.0)
+    return -max(_LCR_BASE, _LCR_K * closing * closing / (2.0 * room))

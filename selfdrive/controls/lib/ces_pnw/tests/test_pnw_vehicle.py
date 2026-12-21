@@ -617,3 +617,26 @@ def test_soft_floor_relaxes_as_need_grows():
   far = veh.soft_approach_floor(FakeLead(d_rel=110.0, v_lead_k=30.0), 38.0, 1.0)
   near = veh.soft_approach_floor(FakeLead(d_rel=60.0, v_lead_k=30.0), 38.0, 1.0)
   assert near < far                                                                               # more braking allowed
+
+
+# --- lcsmooth-se / lcroll-se -------------------------------------------------------------------------
+def test_lane_change_lateral_caps_and_resets():
+  lat, v = pv.LaneChangeLateral(), 33.0
+  k = 0.0
+  for _ in range(500):                                   # model asks for 3 m/s^2 sideways
+    k = lat.update(True, v, 3.0 / v ** 2, k, 0.01)
+  assert abs(k * v ** 2 - 0.9) < 1e-6
+  k1 = lat.update(True, v, 0.0, 0.0, 0.01)                # jerk limit: one 10 ms step
+  assert abs(k1) < 1e-9
+  assert lat.update(False, v, 0.5, 0.0, 0.01) == 0.5 and lat.ref is None
+
+
+def test_lane_change_roll_floor():
+  veh, v = _tesla(), 30.0
+  lead = FakeLead(d_rel=26.0, v_lead_k=28.0)              # 0.87 s gap, 7 km/h slower
+  assert veh.lane_change_roll_floor(lead, v) is None      # outside the window
+  veh.lane_change_t_follow(True, lead, v, 1.0, 0.05)
+  f = veh.lane_change_roll_floor(lead, v)
+  assert f is not None and -1.0 < f <= -pv._LCR_BASE
+  assert veh.lane_change_roll_floor(FakeLead(d_rel=26.0, v_lead_k=28.0, a_lead_k=-2.5), v) is None
+  assert veh.lane_change_roll_floor(FakeLead(d_rel=15.0, v_lead_k=28.0), v) is None
