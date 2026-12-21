@@ -19,6 +19,7 @@ from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCContro
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller import SpeedAdjustController  # speedadjust2pnw
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle  # standstillsoft2pnw
 from openpilot.selfdrive.controls.lib.leadloss_pnw import LeadLossHoldShadow  # leadloss2pnw (shadow)
+from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, overtake_floor  # lcguard-se, overtake-se
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params  # xtra-se
@@ -273,9 +274,17 @@ class LongitudinalPlanner:
                                                              log.LaneChangeState.laneChangeFinishing)
     except Exception:
       lane_changing = False
+    # lcguard-se: during/just after a lane change, don't believe a sudden hard brake of the lead.
+    if not hasattr(self, "lc_guard"):
+      self.lc_guard = LaneChangeLeadGuard()
+    try:
+      radar_plan = self.lc_guard.update(sm['radarState'], lane_changing, v_ego, self.dt)
+    except Exception:
+      radar_plan = sm['radarState']
+    lead_plan = radar_plan.leadOne if sm.alive['radarState'] else None
     lc_t = self.veh.lane_change_t_follow(
       lane_changing,
-      sm['radarState'].leadOne if sm.alive['radarState'] else None,
+      lead_plan,
       sm['carState'].vEgo,
       get_T_FOLLOW(personality) if t_follow_override is None else t_follow_override,
       dt=self.dt,
@@ -283,7 +292,7 @@ class LongitudinalPlanner:
     if lc_t is not None:
       t_follow_override = lc_t
     self._t_follow_used = get_T_FOLLOW(personality) if t_follow_override is None else float(t_follow_override)  # softapproach-se
-    self.mpc.update(sm['radarState'], v_cruise, personality=sm['selfdriveState'].personality,
+    self.mpc.update(radar_plan, v_cruise, personality=sm['selfdriveState'].personality,
                      t_follow_override=t_follow_override)
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
@@ -305,18 +314,27 @@ class LongitudinalPlanner:
                                                                         action_t=action_t, vEgoStopping=self.CP.vEgoStopping)
     # softapproach-se: lead-induced MPC braking no harder than the approach needs (see pnw_vehicle).
     if self.mpc.source in (LongitudinalPlanSource.lead0, LongitudinalPlanSource.lead1):
-      soft_floor = self.veh.soft_approach_floor(sm['radarState'].leadOne if sm.alive['radarState'] else None,
+      soft_floor = self.veh.soft_approach_floor(lead_plan,
                                                 v_ego, getattr(self, "_t_follow_used", 1.45))
       if soft_floor is not None:
         output_a_target_mpc = max(output_a_target_mpc, soft_floor)
       # matchfloor-se: a bit too close behind a steady lead -> brake only to its speed, then roll.
-      mf_floor = self.veh.match_speed_floor(sm['radarState'].leadOne if sm.alive['radarState'] else None, v_ego)
+      mf_floor = self.veh.match_speed_floor(lead_plan, v_ego)
       if mf_floor is not None:
         output_a_target_mpc = max(output_a_target_mpc, mf_floor)
       # lcroll-se: roll in behind a new-lane car instead of braking to rebuild the gap.
-      lcr_floor = self.veh.lane_change_roll_floor(sm['radarState'].leadOne if sm.alive['radarState'] else None, v_ego)
+      lcr_floor = self.veh.lane_change_roll_floor(lead_plan, v_ego)
       if lcr_floor is not None:
         output_a_target_mpc = max(output_a_target_mpc, lcr_floor)
+      # overtake-se: blinker on to pass -> don't slow down for the car being left beyond a 0.8 s gap.
+      try:
+        cs = sm['carState']
+        ot_floor = overtake_floor(lead_plan, v_ego, bool(cs.leftBlinker), bool(cs.rightBlinker),
+                                  bool(cs.leftBlindspot), bool(cs.rightBlindspot))
+      except Exception:
+        ot_floor = None
+      if ot_floor is not None:
+        output_a_target_mpc = max(output_a_target_mpc, ot_floor)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
