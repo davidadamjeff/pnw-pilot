@@ -4,6 +4,7 @@ import time
 import numpy as np
 
 import cereal.messaging as messaging
+from cereal import log  # xtra-se
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -20,6 +21,7 @@ from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle  # standstil
 from openpilot.selfdrive.controls.lib.leadloss_pnw import LeadLossHoldShadow  # leadloss2pnw (shadow)
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
+from openpilot.common.params import Params  # xtra-se
 
 # long2pnw (2026-06-28): brisker free-flow / on-ramp-merge acceleration. Stock [1.6,1.2,0.8,0.6] capped
 # accel at ~0.82 m/s^2 (0.08 g) at 55 mph -> timid merges (driver had to use the pedal). Raised the mid/high
@@ -83,6 +85,10 @@ class LongitudinalPlanner:
     self.vtsc = VTSCController(CP)   # vtsc: curve speed control, default OFF (behavior-neutral)
     self.speedadjust = SpeedAdjustController(CP)   # speedadjust2pnw: limit-drop + police cruise cap, default OFF
     self.veh = PnwVehicle(CP)   # standstillsoft2pnw: Lightning gentle standstill-launch accel cap (Tesla -> inf)
+    # xtra-se: the Xtra personality flag (param XtraFollow), re-read ~1 Hz in update().
+    self._xtra_params = Params()
+    self._xtra = self._xtra_params.get_bool("XtraFollow")
+    self._xtra_tick = 0
     self.leadloss = LeadLossHoldShadow()   # leadloss2pnw: SHADOW-only lead-dropout detector (logs, never actuates)
     self._leadloss_err_t = None   # leadlossr2pnw: monotonic time of the last logged detector failure (None = never)
     self._leadloss_err_n = 0      # leadlossr2pnw: detector failures since that log line
@@ -227,7 +233,17 @@ class LongitudinalPlanner:
     if force_slow_decel:
       v_cruise = 0.0
 
-    self.mpc.set_weights(prev_accel_constraint, personality=sm['selfdriveState'].personality)
+    # xtra-se: Xtra = Aggressive's personality slot + a shorter highway gap, but Standard's smoothness.
+    self._xtra_tick += 1
+    if self._xtra_tick >= 20:
+      self._xtra_tick = 0
+      try:
+        self._xtra = self._xtra_params.get_bool("XtraFollow")
+      except Exception:
+        self._xtra = False
+    xtra = self._xtra and sm['selfdriveState'].personality == log.LongitudinalPersonality.aggressive
+    weights_personality = log.LongitudinalPersonality.standard if xtra else sm['selfdriveState'].personality
+    self.mpc.set_weights(prev_accel_constraint, personality=weights_personality)
     self.mpc.set_cur_state(self.v_desired_filter.x, self.a_desired)
     # tightfollow2pnw v2: None on every car/personality except the Lightning's Aggressive — see
     # PnwVehicle.aggressive_t_follow (capability-gated, the shared upstream T_FOLLOW is untouched).
@@ -244,6 +260,7 @@ class LongitudinalPlanner:
       v_ego=sm['carState'].vEgo,
       baseline=get_T_FOLLOW(personality),
       dt=self.dt,
+      xtra=xtra,
     )
     self.mpc.update(sm['radarState'], v_cruise, personality=sm['selfdriveState'].personality,
                      t_follow_override=t_follow_override)

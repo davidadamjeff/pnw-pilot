@@ -32,7 +32,8 @@ DESCRIPTIONS = {
   ),
   "DisengageOnAccelerator": tr_noop("When enabled, pressing the accelerator pedal will disengage openpilot."),
   "LongitudinalPersonality": tr_noop(
-    "Standard is recommended. In aggressive mode, openpilot will follow lead cars closer and be more aggressive with the gas and brake. " +
+    "Standard is recommended. Xtra follows like Aggressive in town but keeps a shorter 1.0 s gap at highway speeds once the car ahead is steady, " +
+    "and drives as smoothly as Standard. In aggressive mode, openpilot will follow lead cars closer and be more aggressive with the gas and brake. " +
     "In relaxed mode openpilot will stay further away from lead cars. On supported cars, you can cycle through these personalities with " +
     "your steering wheel distance button."
   ),
@@ -480,10 +481,12 @@ class TogglesLayout(Widget):
     self._long_personality_setting = multiple_button_item(
       lambda: tr("Driving Personality"),
       lambda: tr(DESCRIPTIONS["LongitudinalPersonality"]),
-      buttons=[lambda: tr("Aggressive"), lambda: tr("Standard"), lambda: tr("Relaxed")],
-      button_width=255,
+      # xtra-se: 4 buttons; index 0 = Xtra (Aggressive + param XtraFollow), 1..3 = enum value + 1.
+      buttons=[lambda: tr("Xtra"), lambda: tr("Aggressive"), lambda: tr("Standard"), lambda: tr("Relaxed")],
+      button_width=215,
       callback=self._set_longitudinal_personality,
-      selected_index=self._params.get("LongitudinalPersonality", return_default=True),
+      selected_index=self._personality_button(self._params.get("LongitudinalPersonality", return_default=True),
+                                              self._params.get_bool("XtraFollow")),
       icon="speed_limit.png"
     )
 
@@ -701,7 +704,8 @@ class TogglesLayout(Widget):
     if ui_state.sm.updated["selfdriveState"]:
       personality = PERSONALITY_TO_INT[ui_state.sm["selfdriveState"].personality]
       if personality != ui_state.personality and ui_state.started:
-        self._long_personality_setting.action_item.set_selected_button(personality)
+        self._long_personality_setting.action_item.set_selected_button(
+          self._personality_button(personality, self._params.get_bool("XtraFollow")))
       ui_state.personality = personality
 
   def show_event(self):
@@ -823,8 +827,19 @@ class TogglesLayout(Widget):
     if self._toggle_defs[param][3]:
       self._params.put_bool("OnroadCycleRequested", True)
 
+  @staticmethod
+  def _personality_button(personality: int, xtra: bool) -> int:
+    """xtra-se: button index for (LongitudinalPersonality, XtraFollow). Xtra only counts on Aggressive."""
+    try:
+      p = int(personality)
+    except (TypeError, ValueError):
+      p = 1
+    return 0 if (xtra and p == 0) else p + 1
+
   def _set_longitudinal_personality(self, button_index: int):
-    self._params.put("LongitudinalPersonality", button_index)
+    # xtra-se: button 0 = Xtra (Aggressive underneath), 1..3 = aggressive/standard/relaxed
+    self._params.put_bool("XtraFollow", button_index == 0)
+    self._params.put("LongitudinalPersonality", max(button_index - 1, 0))
 
   def _set_rain_mode(self, button_index: int):
     # rain2pnw: 0=None, 1=Light, 2=Heavy. Read live by the VTSC/ICBM controllers each ~1 Hz via

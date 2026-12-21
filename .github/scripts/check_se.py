@@ -48,8 +48,11 @@ MARKERS = {
   "selfdrive/ui/onroad/augmented_road_view.py": ["NavSECard"],
   "system/manager/process_config.py": ['"navd_se"', '"navweb_se"'],
   "selfdrive/controls/lib/vtsc_pnw/vtsc_controller.py": ['get("DisableVtsc")'],
-  "common/params_keys.h": ['"DisableVtsc"', '"PoliceReports"', '"AccidentReports"', '"HazardReports"', '"RoadClosureReports"', '"NavigationSE"', '"NavStateSE"', '"NavTurnDesires"'],
-  "selfdrive/ui/layouts/settings/toggles.py": ['"PoliceReports": (', '"HazardReports": (', "usage_summary"],
+  "selfdrive/controls/lib/pnw_vehicle.py": ["_XTRA_T_FOLLOW", "xtra: bool = False"],
+  "selfdrive/controls/lib/longitudinal_planner.py": ["XtraFollow", "xtra=xtra"],
+  "selfdrive/selfdrived/selfdrived.py": ["XtraFollow", 'pers = "xtra"'],
+  "common/params_keys.h": ['"DisableVtsc"', '"PoliceReports"', '"AccidentReports"', '"HazardReports"', '"RoadClosureReports"', '"NavigationSE"', '"NavStateSE"', '"NavTurnDesires"', '"XtraFollow"'],
+  "selfdrive/ui/layouts/settings/toggles.py": ['"PoliceReports": (', '"HazardReports": (', "usage_summary", 'tr("Xtra")', "def _personality_button"],
   ".gitmodules": ["https://github.com/dirkpetersen/pnw-panda.git", "https://github.com/dirkpetersen/pnw-opendbc.git"],
 }
 for f, needles in MARKERS.items():

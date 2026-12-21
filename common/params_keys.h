@@ -285,7 +285,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"RoadClosureReports", {PERSISTENT, BOOL, "1"}},
     {"HaUploadSE", {PERSISTENT, BOOL, "1"}},        // haupload-se: copy qlog/rlog to Home Assistant on unmetered Wi-Fi. Needs /data/pnw/haupload/config.json.
     {"HaUploadAnyNetwork", {PERSISTENT, BOOL, "1"}}, // haupload-se: upload on any link (hotspot/metered too). Off = unmetered Wi-Fi only.
-    {"HaUploadCamera", {PERSISTENT, BOOL, "0"}},    // haupload-se: also copy qcamera.ts (low-res road video, ~2 MB/min). Default OFF.
+    {"HaUploadCamera", {PERSISTENT, BOOL, "0"}},
+    {"XtraFollow", {PERSISTENT, BOOL, "0"}},        // xtra-se: "Xtra" personality = Aggressive + 1.0 s highway gap + Standard smoothness.    // haupload-se: also copy qcamera.ts (low-res road video, ~2 MB/min). Default OFF.
     {"NavigationSE", {PERSISTENT, BOOL, "1"}},      // navse: Mapbox turn-by-turn + phone destination page. Default ON (idle without a destination).
     {"NavSpeedControl", {PERSISTENT, BOOL, "1"}},   // navse: slow for route turns/roundabouts (reduce-only, needs AutoSpeedReduce != Off). Default ON.
     {"NavTurnDesires", {PERSISTENT, BOOL, "0"}},    // navse: route turn/keep hints to the driving model (driver-confirmed). Default OFF.

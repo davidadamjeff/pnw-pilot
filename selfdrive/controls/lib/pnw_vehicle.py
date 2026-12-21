@@ -45,6 +45,14 @@ _TIGHT_LEAD_JUMP_M = 8.0
 # discontinuous target (a step in T_FOLLOW is a step in desired following distance).
 _TIGHT_SLEW_S_PER_S = 0.05
 _TIGHT_DT_DEFAULT = 0.05             # planner tick (DT_MDL) when the caller doesn't pass one
+# xtra-se: the "Xtra" driving personality (param XtraFollow, any car). It rides on top of Aggressive
+# (LongitudinalPersonality stays 0, so mapd and everything else keyed on the 3-value enum is unchanged)
+# and asks for a SHORTER highway gap than Aggressive's 1.25 s, through the same calm-lead gate + slew
+# as tightfollow2pnw. Below _XTRA_MIN_V the target stays at the baseline (the gap only shrinks on
+# highway-speed roads). The planner also runs Xtra with Standard's jerk factor, so it is as smooth as
+# Standard/Relaxed rather than as twitchy as Aggressive (jerk factor 0.5).
+_XTRA_T_FOLLOW = 1.0
+_XTRA_MIN_V = 60.0 / 3.6             # m/s (60 km/h)
 
 # standstillsoft2pnw: the launch accel ramp rises to this ceiling by launch_v (slightly above the stock
 # ~2.0 m/s^2 max so the cap never binds the normal accel envelope at/after launch_v).
@@ -869,7 +877,8 @@ class PnwVehicle:
     return self._tight_stable_s >= _TIGHT_STABLE_MIN_S
 
   def aggressive_t_follow(self, personality, lead=None, v_ego: float = 0.0,
-                          baseline: float | None = None, dt: float | None = None) -> float | None:
+                          baseline: float | None = None, dt: float | None = None,
+                          xtra: bool = False) -> float | None:
     """tightfollow2pnw v2: a tighter T_FOLLOW (s) for the Lightning's Aggressive personality only —
     None (unchanged upstream behavior) for every other car and every other personality, including
     the Tesla's own Aggressive. The caller passes this straight through as long_mpc's optional
@@ -883,9 +892,12 @@ class PnwVehicle:
     Directionality is deliberate and asymmetric in the safe sense: `target` is clamped into
     [tight, baseline], so this can only ever ask for a gap between the two — it can never tighten
     past _TIGHT_AGGRESSIVE_T_FOLLOW nor loosen beyond the personality's own baseline."""
-    if not self.tight_aggressive_follow or personality != log.LongitudinalPersonality.aggressive:
+    # xtra-se: Xtra (any car) uses the same gate/slew with a deeper target, highway speeds only.
+    xtra = bool(xtra) and personality == log.LongitudinalPersonality.aggressive
+    if not xtra and (not self.tight_aggressive_follow or personality != log.LongitudinalPersonality.aggressive):
       self._tight_reset()
       return None
+    tight_t = _XTRA_T_FOLLOW if xtra else _TIGHT_AGGRESSIVE_T_FOLLOW
 
     step_dt = _TIGHT_DT_DEFAULT if dt is None else float(dt)
     if not math.isfinite(step_dt) or step_dt <= 0.0:
@@ -895,8 +907,11 @@ class PnwVehicle:
       base = _TIGHT_AGGRESSIVE_BASELINE
     v_ego_f = float(v_ego) if math.isfinite(float(v_ego)) else 0.0
 
-    lo, hi = min(_TIGHT_AGGRESSIVE_T_FOLLOW, base), max(_TIGHT_AGGRESSIVE_T_FOLLOW, base)
-    target = _TIGHT_AGGRESSIVE_T_FOLLOW if self._tight_lead_is_calm(lead, v_ego_f, step_dt) else base
+    lo, hi = min(tight_t, base), max(tight_t, base)
+    calm = self._tight_lead_is_calm(lead, v_ego_f, step_dt)
+    if xtra and v_ego_f < _XTRA_MIN_V:
+      calm = False                                  # xtra-se: tighter gap on highway-speed roads only
+    target = tight_t if calm else base
     target = _clamp(target, lo, hi)
 
     cur = base if self._tight_t_follow is None else self._tight_t_follow

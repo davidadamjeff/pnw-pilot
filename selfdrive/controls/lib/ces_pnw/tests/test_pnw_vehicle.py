@@ -511,3 +511,42 @@ def test_envelope_holds_when_the_baseline_drops_below_the_tight_target():
     out = veh.aggressive_t_follow(AGGRESSIVE, lead=lead, v_ego=20.0, baseline=1.05, dt=DT)
     if out is not None:
       assert 1.05 - 1e-9 <= out <= TIGHT + 1e-9, f"escaped inverted envelope: {out}"
+
+
+# --- xtra-se: the Xtra personality (Aggressive + param XtraFollow, any car) ----------------------
+def _tesla():
+  return PnwVehicle(FakeCP("TESLA_MODEL_S_HW3", "tesla", op_long=True))
+
+
+def _settle_xtra(veh, lead, v_ego, ticks=400, personality=AGGRESSIVE, baseline=BASE):
+  out = None
+  for _ in range(ticks):
+    out = veh.aggressive_t_follow(personality, lead=lead, v_ego=v_ego, baseline=baseline, dt=DT, xtra=True)
+  return out
+
+
+def test_xtra_tightens_tesla_on_the_highway():
+  v = 100 / 3.6
+  assert _settle_xtra(_tesla(), FakeLead(v_lead_k=v), v_ego=v) == pv._XTRA_T_FOLLOW
+
+
+def test_xtra_keeps_the_aggressive_gap_in_town():
+  v = 50 / 3.6
+  assert _settle_xtra(_tesla(), FakeLead(v_lead_k=v), v_ego=v) is None
+
+
+def test_xtra_needs_aggressive_slot_and_a_calm_lead():
+  v = 100 / 3.6
+  assert _settle_xtra(_tesla(), FakeLead(v_lead_k=v), v_ego=v, personality=STANDARD, baseline=1.45) is None
+  assert _settle_xtra(_tesla(), FakeLead(v_lead_k=v + 4.0), v_ego=v) is None     # closing fast -> baseline
+  assert _settle_xtra(_tesla(), None, v_ego=v) is None                           # no lead -> baseline
+
+
+def test_xtra_slews_never_steps():
+  veh, v, prev = _tesla(), 100 / 3.6, BASE
+  for _ in range(600):
+    out = veh.aggressive_t_follow(AGGRESSIVE, lead=FakeLead(v_lead_k=v), v_ego=v, baseline=BASE, dt=DT, xtra=True)
+    cur = BASE if out is None else out
+    assert pv._XTRA_T_FOLLOW - 1e-9 <= cur <= BASE + 1e-9
+    assert abs(cur - prev) <= pv._TIGHT_SLEW_S_PER_S * DT + 1e-9
+    prev = cur

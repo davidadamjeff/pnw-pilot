@@ -221,6 +221,7 @@ class SelfdriveD:
       cloudlog.exception("ces_pnw: CESController construction FAILED -> CES inert (stock behavior)")
       self.ces_pnw = CESStub()
     self.personality = self.params.get("LongitudinalPersonality", return_default=True)
+    self.xtra = self.params.get_bool("XtraFollow")  # xtra-se: Xtra rides on Aggressive (personality 0)
     self.recalibrating_seen = False
     self.state_machine = StateMachine()
     self.rk = Ratekeeper(100, print_delay_threshold=None)
@@ -619,8 +620,17 @@ class SelfdriveD:
     # Decrement personality on distance button press
     if self.CP.openpilotLongitudinalControl:
       if any(not be.pressed and be.type == ButtonType.gapAdjustCruise for be in CS.buttonEvents):
-        self.personality = (self.personality - 1) % 3
-        self.params.put_nonblocking('LongitudinalPersonality', self.personality)
+        # xtra-se: cycle relaxed -> standard -> aggressive -> Xtra -> relaxed
+        if self.personality == log.LongitudinalPersonality.aggressive and not self.xtra:
+          self.xtra = True
+        else:
+          if self.xtra:
+            self.xtra = False
+            self.personality = log.LongitudinalPersonality.relaxed
+          else:
+            self.personality = (self.personality - 1) % 3
+          self.params.put_nonblocking('LongitudinalPersonality', self.personality)
+        self.params.put_bool_nonblocking('XtraFollow', self.xtra)
         self.events.add(EventName.personalityChanged)
 
   def data_sample(self):
@@ -705,6 +715,8 @@ class SelfdriveD:
       clear_event_types.add(ET.NO_ENTRY)
 
     pers = LONGITUDINAL_PERSONALITY_MAP[self.personality]
+    if self.xtra and self.personality == log.LongitudinalPersonality.aggressive:
+      pers = "xtra"  # xtra-se: "Driving Personality: Xtra"
     alerts = self.events.create_alerts(self.state_machine.current_alert_types, [self.CP, CS, self.sm, self.is_metric,
                                                                                 self.state_machine.soft_disable_timer, pers])
     # madsquiet2pnw: silence engagement chimes only while MADS keeps steering (see madsquiet_pnw.py).
@@ -1051,6 +1063,7 @@ class SelfdriveD:
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
       self.manual_experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl  # ces2xnor
       self.personality = self.params.get("LongitudinalPersonality", return_default=True)
+      self.xtra = self.params.get_bool("XtraFollow")  # xtra-se
       time.sleep(0.1)
 
   def run(self):
