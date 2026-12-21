@@ -60,7 +60,17 @@ _XTRA_T_FOLLOW = 1.0
 # untouched: a slower or braking car ahead is still matched by the MPC, and FCW is unchanged.
 _LCM_MIN_T = 0.5                     # s, floor for the accepted gap
 _LCM_HOLD_S = 3.0                    # s after the lane change ends that a new short gap is still accepted
-_LCM_RECOVER_S_PER_S = 0.1           # s of gap regained per second (0.5 -> 1.25 s in ~7.5 s)
+_LCM_RECOVER_S_PER_S = 0.02          # s of gap regained per second: at 120 km/h ~2 km/h slower than the
+                                     # lead (0.1 made it drop ~11 km/h below the lead, then chase; gapaccept-se)
+# matchfloor-se: when a bit too close behind a lead that isn't braking, brake only down to the lead's
+# speed (then roll) instead of dropping 3-5 km/h below it and chasing back (2026-12-21, gaps 0.8-0.95 s).
+# Braking floor = -(_MF_BASE + max(v - vLead, 0) / _MF_MATCH_S). Faded out smoothly (no on/off step)
+# as the gap goes from _MF_GAP_FULL down to _MF_GAP_OFF s and as aLeadK goes from _MF_A_FULL to _MF_A_OFF.
+_MF_BASE = 0.1                       # m/s^2
+_MF_MATCH_S = 2.0                    # s to shed the speed difference
+_MF_UNDER = 0.5                      # m/s below the lead: no braking at all
+_MF_GAP_FULL, _MF_GAP_OFF = 0.7, 0.55   # s; 2026-12-21 cut-ins left 0.6-0.8 s
+_MF_A_FULL, _MF_A_OFF = -0.5, -1.0
 _LCM_STOP_DISTANCE = 6.0             # m, long_mpc STOP_DISTANCE (kept local: no long_mpc import here)
 
 # nochase-se: don't floor it toward a lead that is about to slow down. 2026-12-21 logs: 9 cycles of
@@ -1026,14 +1036,17 @@ class PnwVehicle:
 
     cur = base_f if self._lcm_t is None else self._lcm_t
     cur = min(cur + _LCM_RECOVER_S_PER_S * step_dt, base_f)
-    if in_window and v > 5.0 and lead is not None:
+    if v > 5.0 and lead is not None:
       try:
         have = bool(lead.status) and math.isfinite(float(lead.dRel))
+        vl, al = float(lead.vLeadK), float(lead.aLeadK)
+        have = have and math.isfinite(vl) and math.isfinite(al)
       except (AttributeError, TypeError, ValueError):
         have = False
       if have:
         gap = (float(lead.dRel) - _LCM_STOP_DISTANCE) / v
-        cur = min(cur, max(gap, _LCM_MIN_T))
+        if in_window:
+          cur = min(cur, max(gap, _LCM_MIN_T))
     cur = max(cur, min(_LCM_MIN_T, base_f))
     if base_f - cur < 1e-3:
       self._lcm_t = None
@@ -1122,3 +1135,21 @@ class PnwVehicle:
       return None
     closing = max(v - vl, 0.0)
     return -max(_LCR_BASE, _LCR_K * closing * closing / (2.0 * room))
+
+  def match_speed_floor(self, lead, v_ego: float) -> float | None:
+    """matchfloor-se: braking floor (m/s^2) that stops at the lead's speed, or None."""
+    try:
+      if lead is None or not bool(lead.status):
+        return None
+      v, d, vl, al = float(v_ego), float(lead.dRel), float(lead.vLeadK), float(lead.aLeadK)
+    except (AttributeError, TypeError, ValueError):
+      return None
+    if not all(math.isfinite(x) for x in (v, d, vl, al)) or v < _CHASE_MIN_V:
+      return None
+    gap = (d - _LCM_STOP_DISTANCE) / v
+    w = min(max((gap - _MF_GAP_OFF) / (_MF_GAP_FULL - _MF_GAP_OFF), 0.0), 1.0) * \
+        min(max((al - _MF_A_OFF) / (_MF_A_FULL - _MF_A_OFF), 0.0), 1.0)
+    if w <= 0.0:
+      return None
+    full = -(_MF_BASE * min(max((v - vl + _MF_UNDER) / _MF_UNDER, 0.0), 1.0) + max(v - vl, 0.0) / _MF_MATCH_S)
+    return full - (1.0 - w) * 3.0

@@ -309,6 +309,10 @@ class LongitudinalPlanner:
                                                 v_ego, getattr(self, "_t_follow_used", 1.45))
       if soft_floor is not None:
         output_a_target_mpc = max(output_a_target_mpc, soft_floor)
+      # matchfloor-se: a bit too close behind a steady lead -> brake only to its speed, then roll.
+      mf_floor = self.veh.match_speed_floor(sm['radarState'].leadOne if sm.alive['radarState'] else None, v_ego)
+      if mf_floor is not None:
+        output_a_target_mpc = max(output_a_target_mpc, mf_floor)
       # lcroll-se: roll in behind a new-lane car instead of braking to rebuild the gap.
       lcr_floor = self.veh.lane_change_roll_floor(sm['radarState'].leadOne if sm.alive['radarState'] else None, v_ego)
       if lcr_floor is not None:

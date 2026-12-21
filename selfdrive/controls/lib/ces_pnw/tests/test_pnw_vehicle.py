@@ -543,11 +543,11 @@ def test_lcm_accepts_the_short_new_lane_gap_then_recovers():
     out = veh.lane_change_t_follow(True, FakeLead(d_rel=23.0), v, 1.25, dt=DT)
   assert abs(out - (23.0 - 6.0) / v) < 0.01             # the gap that exists: (23-6)/31.4 = 0.54 s
   prev = out
-  for _ in range(int(20 / DT)):                         # lane change over; gap may only grow, slowly
+  for _ in range(int(40 / DT)):                         # lane change over; gap may only grow, slowly
     out = veh.lane_change_t_follow(False, FakeLead(d_rel=23.0), v, 1.25, dt=DT)
     cur = 1.25 if out is None else out
     assert cur >= prev - 1e-9 or veh._lcm_hold > 0
-    assert cur - prev <= pv._LCM_RECOVER_S_PER_S * DT + 1e-9
+    assert cur - prev <= pv._LCM_RECOVER_S_PER_S * DT + 2e-3   # +final snap to base (<1e-3 s from it)
     prev = cur
   assert out is None                                    # fully back to the normal gap
 
@@ -640,3 +640,21 @@ def test_lane_change_roll_floor():
   assert f is not None and -1.0 < f <= -pv._LCR_BASE
   assert veh.lane_change_roll_floor(FakeLead(d_rel=26.0, v_lead_k=28.0, a_lead_k=-2.5), v) is None
   assert veh.lane_change_roll_floor(FakeLead(d_rel=15.0, v_lead_k=28.0), v) is None
+
+
+# --- matchfloor-se -----------------------------------------------------------------------------------
+def test_match_floor_stops_at_lead_speed():
+  veh, v = _tesla(), 33.0
+  f = veh.match_speed_floor(FakeLead(d_rel=6.0 + 0.85 * v, v_lead_k=v), v)
+  assert abs(f + pv._MF_BASE) < 1e-9                       # same speed: only -0.1 allowed
+  f2 = veh.match_speed_floor(FakeLead(d_rel=6.0 + 0.85 * v, v_lead_k=v - 2.0), v)
+  assert abs(f2 + (pv._MF_BASE + 1.0)) < 1e-9               # 2 m/s faster: shed it in 2 s
+
+
+def test_match_floor_fades_out():
+  veh, v = _tesla(), 33.0
+  assert veh.match_speed_floor(FakeLead(d_rel=6.0 + 0.5 * v, v_lead_k=v), v) is None       # too close
+  assert veh.match_speed_floor(FakeLead(d_rel=6.0 + 0.85 * v, v_lead_k=v, a_lead_k=-1.5), v) is None
+  assert veh.match_speed_floor(FakeLead(d_rel=6.0 + 0.85 * v, v_lead_k=v + 1.0), v) == 0.0   # already slower
+  mid = veh.match_speed_floor(FakeLead(d_rel=6.0 + 0.625 * v, v_lead_k=v), v)
+  assert -3.2 < mid < -1.5                                    # halfway: half of the 3 m/s^2 release
