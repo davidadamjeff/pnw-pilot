@@ -617,18 +617,3 @@ def test_soft_floor_relaxes_as_need_grows():
   far = veh.soft_approach_floor(FakeLead(d_rel=110.0, v_lead_k=30.0), 38.0, 1.0)
   near = veh.soft_approach_floor(FakeLead(d_rel=60.0, v_lead_k=30.0), 38.0, 1.0)
   assert near < far                                                                               # more braking allowed
-
-
-# --- followband-se ----------------------------------------------------------------------------------
-def test_follow_band_on_steady_follow():
-  v = 106 / 3.6                                    # target gap at 1.0 s = 35.4 m
-  assert _tesla().follow_band(FakeLead(d_rel=30.0, v_lead_k=v - 0.3, a_lead_k=-0.3), v, 1.0) == (pv._BAND_MIN_ACCEL, pv._BAND_MAX_ACCEL)
-
-
-def test_follow_band_off_when_not_steady():
-  veh, v = _tesla(), 106 / 3.6
-  assert veh.follow_band(FakeLead(d_rel=30.0, v_lead_k=v - 2.0), v, 1.0) is None        # closing
-  assert veh.follow_band(FakeLead(d_rel=30.0, v_lead_k=v, a_lead_k=-1.0), v, 1.0) is None  # lead braking
-  assert veh.follow_band(FakeLead(d_rel=20.0, v_lead_k=v), v, 1.0) is None               # too close
-  assert veh.follow_band(FakeLead(d_rel=60.0, v_lead_k=v), v, 1.0) is None               # far
-  assert veh.follow_band(None, v, 1.0) is None

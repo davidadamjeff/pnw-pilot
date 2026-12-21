@@ -86,16 +86,6 @@ _SOFT_MARGIN = 0.5                   # m/s^2
 _SOFT_MIN_ROOM = 10.0                # m, below this the floor is off (MPC brakes freely)
 _SOFT_LEAD_HARD_BRAKE = -2.5         # m/s^2 filtered aLeadK: lead braking this hard -> floor off
 
-# followband-se: steady-follow deadband. Camera distance jitters +-3 m, which at Xtra's 1.0 s gap made
-# the MPC dab the brakes (-0.2..-0.3 m/s^2, ~1-2 s) behind a lead holding our speed (2026-12-21). While
-# the lead holds our speed (|dv| < _BAND_DV) and isn't accelerating/braking (|aLeadK| < _BAND_ALEAD),
-# and the gap is within [_BAND_LO, _BAND_HI] x the target gap, lead-induced MPC output is clamped to
-# [_BAND_MIN_ACCEL, _BAND_MAX_ACCEL]: roll along instead of correcting every jitter.
-_BAND_DV = 1.0                       # m/s
-_BAND_ALEAD = 0.5                    # m/s^2
-_BAND_LO, _BAND_HI = 0.8, 1.3        # x (t_follow * v + stop distance)
-_BAND_MIN_ACCEL, _BAND_MAX_ACCEL = -0.08, 0.15
-
 # standstillsoft2pnw: the launch accel ramp rises to this ceiling by launch_v (slightly above the stock
 # ~2.0 m/s^2 max so the cap never binds the normal accel envelope at/after launch_v).
 _LAUNCH_TOP = 2.5
@@ -1074,20 +1064,3 @@ class PnwVehicle:
       return None
     a_needed = closing * closing / (2.0 * room)
     return -(_SOFT_K * a_needed + _SOFT_MARGIN)
-
-  def follow_band(self, lead, v_ego: float, t_follow: float) -> tuple[float, float] | None:
-    """followband-se: (min, max) accel for lead-induced MPC output during steady following, or None."""
-    try:
-      if lead is None or not bool(lead.status):
-        return None
-      v, d, vl, al, tf = float(v_ego), float(lead.dRel), float(lead.vLeadK), float(lead.aLeadK), float(t_follow)
-    except (AttributeError, TypeError, ValueError):
-      return None
-    if not all(math.isfinite(x) for x in (v, d, vl, al, tf)) or v < _CHASE_MIN_V:
-      return None
-    if abs(vl - v) >= _BAND_DV or abs(al) >= _BAND_ALEAD:
-      return None
-    target = tf * v + _LCM_STOP_DISTANCE
-    if not (_BAND_LO * target <= d <= _BAND_HI * target):
-      return None
-    return _BAND_MIN_ACCEL, _BAND_MAX_ACCEL
