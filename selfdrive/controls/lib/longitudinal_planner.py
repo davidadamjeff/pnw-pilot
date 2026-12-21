@@ -202,6 +202,10 @@ class LongitudinalPlanner:
     # ONLY on the ceiling (min) so it can never raise the accel limit / speed the car up; braking bound
     # accel_clip[0] is untouched. Lightning-only — the Tesla path returns +inf (min leaves it unchanged).
     accel_clip[1] = min(accel_clip[1], self.veh.gentle_launch_accel(v_ego))
+    # nochase-se: no hard gas toward a close lead; no gas at all while that lead is slowing down.
+    chase_cap = self.veh.chase_accel_cap(sm['radarState'].leadOne if sm.alive['radarState'] else None, v_ego)
+    if chase_cap is not None:
+      accel_clip[1] = min(accel_clip[1], chase_cap)
 
     if reset_state:
       self.v_desired_filter.x = v_ego

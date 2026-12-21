@@ -63,6 +63,16 @@ _LCM_HOLD_S = 3.0                    # s after the lane change ends that a new s
 _LCM_RECOVER_S_PER_S = 0.1           # s of gap regained per second (0.5 -> 1.25 s in ~7.5 s)
 _LCM_STOP_DISTANCE = 6.0             # m, long_mpc STOP_DISTANCE (kept local: no long_mpc import here)
 
+# nochase-se: don't floor it toward a lead that is about to slow down. 2026-12-21 logs: 9 cycles of
+# "lead speeds up -> we accelerate up to 1.4 m/s^2 -> lead slows -> we brake" within 8 s. With a lead
+# within _CHASE_GAP_S, positive accel is capped at _CHASE_MAX_ACCEL, and at 0 (no gas) while the lead
+# is slowing or slower than us. The planner's accel_clip slew (1 m/s^3) keeps the cap change smooth.
+_CHASE_GAP_S = 3.5                   # s, only leads this close (time gap) are considered
+_CHASE_MAX_ACCEL = 0.8               # m/s^2, gas cap while following a steady/faster lead
+_CHASE_MIN_V = 5.0                   # m/s, below this (stop-and-go launch) only the "slowing" cap applies
+_CHASE_SLOW_ALEAD = -0.3             # m/s^2, lead decel that counts as "slowing"
+_CHASE_SLOW_VREL = 1.0               # m/s, lead this much slower than us counts as "slowing"
+
 # standstillsoft2pnw: the launch accel ramp rises to this ceiling by launch_v (slightly above the stock
 # ~2.0 m/s^2 max so the cap never binds the normal accel envelope at/after launch_v).
 _LAUNCH_TOP = 2.5
@@ -619,6 +629,7 @@ class PnwVehicle:
     # lcmerge-se: lane-change soft-gap state (see lane_change_t_follow)
     self._lcm_t: float | None = None
     self._lcm_hold: float = 0.0
+    self._chase_slowing: bool = False   # nochase-se hysteresis
     # read the tunable ramp ONCE at construction (defensive; defaults when absent = the intended ramp)
     self._curve_cfg = _load_curve_config()
 
@@ -977,3 +988,29 @@ class PnwVehicle:
       return None
     self._lcm_t = cur
     return cur
+
+  def chase_accel_cap(self, lead, v_ego: float) -> float | None:
+    """nochase-se: max positive accel (m/s^2) while following a close lead, or None (no cap).
+
+    0.0 while the lead is slowing (aLeadK < -0.3) or slower than us by > 1 m/s, with hysteresis
+    (released once aLeadK > -0.1 and the lead is no longer slower); otherwise _CHASE_MAX_ACCEL.
+    Only the Kalman-filtered lead fields (vLeadK/aLeadK) are read, never the raw vRel."""
+    try:
+      v = float(v_ego)
+      if lead is None or not bool(lead.status):
+        self._chase_slowing = False
+        return None
+      d, vl, al = float(lead.dRel), float(lead.vLeadK), float(lead.aLeadK)
+    except (AttributeError, TypeError, ValueError):
+      self._chase_slowing = False
+      return None
+    if not all(math.isfinite(x) for x in (v, d, vl, al)) or d > _CHASE_GAP_S * max(v, 1.0):
+      self._chase_slowing = False
+      return None
+    if self._chase_slowing:
+      self._chase_slowing = not (al > -0.1 and vl >= v - 0.3)
+    else:
+      self._chase_slowing = al < _CHASE_SLOW_ALEAD or vl < v - _CHASE_SLOW_VREL
+    if self._chase_slowing:
+      return 0.0
+    return _CHASE_MAX_ACCEL if v >= _CHASE_MIN_V else None

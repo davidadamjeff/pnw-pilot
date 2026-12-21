@@ -564,3 +564,26 @@ def test_lcm_ignores_missing_or_bad_lead():
   assert veh.lane_change_t_follow(True, None, 30.0, 1.25, dt=DT) is None
   assert veh.lane_change_t_follow(True, FakeLead(status=False, d_rel=10.0), 30.0, 1.25, dt=DT) is None
   assert veh.lane_change_t_follow(True, FakeLead(d_rel=10.0), float("nan"), 1.25, dt=DT) is None
+
+
+# --- nochase-se: no hard gas toward a slowing lead -------------------------------------------------
+def test_chase_no_cap_without_close_lead():
+  veh = _tesla()
+  assert veh.chase_accel_cap(None, 30.0) is None
+  assert veh.chase_accel_cap(FakeLead(d_rel=150.0, v_lead_k=30.0), 30.0) is None   # 5 s away
+
+
+def test_chase_caps_gas_behind_a_steady_lead():
+  assert _tesla().chase_accel_cap(FakeLead(d_rel=50.0, v_lead_k=31.0, a_lead_k=1.0), 30.0) == pv._CHASE_MAX_ACCEL
+
+
+def test_chase_no_gas_while_lead_slows_with_hysteresis():
+  veh = _tesla()
+  assert veh.chase_accel_cap(FakeLead(d_rel=50.0, v_lead_k=31.0, a_lead_k=-0.5), 30.0) == 0.0
+  assert veh.chase_accel_cap(FakeLead(d_rel=50.0, v_lead_k=31.0, a_lead_k=-0.2), 30.0) == 0.0   # still held
+  assert veh.chase_accel_cap(FakeLead(d_rel=50.0, v_lead_k=31.0, a_lead_k=0.0), 30.0) == pv._CHASE_MAX_ACCEL
+  assert veh.chase_accel_cap(FakeLead(d_rel=50.0, v_lead_k=28.0, a_lead_k=0.0), 30.0) == 0.0     # slower lead
+
+
+def test_chase_leaves_low_speed_launch_alone():
+  assert _tesla().chase_accel_cap(FakeLead(d_rel=8.0, v_lead_k=3.0, a_lead_k=1.0), 2.0) is None
