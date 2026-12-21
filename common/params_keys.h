@@ -284,6 +284,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HazardReports", {PERSISTENT, BOOL, "1"}},       // wazetypes-se: Waze hazards (own key, same lookup). Default ON.
     {"RoadClosureReports", {PERSISTENT, BOOL, "1"}},
     {"HaUploadSE", {PERSISTENT, BOOL, "1"}},        // haupload-se: copy qlog/rlog to Home Assistant on unmetered Wi-Fi. Needs /data/pnw/haupload/config.json.
+    {"UltrasonicAssist", {PERSISTENT, BOOL, "1"}}, // ussassist-se: ultrasonic blind-spot hold + lean away in lane
+    {"UltrasonicSides", {CLEAR_ON_MANAGER_START, JSON}}, // ussassist-se: card -> controlsd side distances, mem-param
     {"HaUploadAnyNetwork", {PERSISTENT, BOOL, "1"}}, // haupload-se: upload on any link (hotspot/metered too). Off = unmetered Wi-Fi only.
     {"HaUploadCamera", {PERSISTENT, BOOL, "0"}},
     {"XtraFollow", {PERSISTENT, BOOL, "0"}},        // xtra-se: "Xtra" personality = Aggressive + 1.0 s highway gap + Standard smoothness.    // haupload-se: also copy qcamera.ts (low-res road video, ~2 MB/min). Default OFF.

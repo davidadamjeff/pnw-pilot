@@ -1,0 +1,192 @@
+"""ussassist-se: Tesla Model S ultrasonic side sensing -> blind-spot hold for lane changes + lean away in lane.
+
+The Model S parking ECU broadcasts its 12 ultrasonic distances on CAN bus 0, also at highway speed:
+  0x20E (front bumper) and 0x22E (rear bumper), 5 fields of 9 bits, little endian, cm, 500 = nothing.
+Mapping found from 2026-12-21 logs (left-lane guardrail, lane changes, video):
+  front [0],[1] = left side, [3],[4] = right side;  rear [3],[4] = left side, [0],[1] = right side.
+Rear right reads 1.2-1.5 m far more often than the others (likely a car close behind), so it only feeds
+the blind-spot check, never the lean.
+
+Thresholds from 103 min above 60 km/h (2026-12-21): cars alongside 1.8-2.2 m typical, under 1.2 m
+3-6 times/h per side; guardrails steady at 1.0-2.0 m on the left.
+"""
+from collections import deque
+
+import numpy as np
+
+USS_FRONT = 0x20E
+USS_REAR = 0x22E
+NOTHING_CM = 500
+STALE_S = 0.5
+
+BLINDSPOT_M = 2.5
+BLINDSPOT_MIN_V = 15.0           # m/s
+
+LEAN_MIN_V = 50 / 3.6            # m/s
+CAR_HALF_WIDTH = 0.98            # m, Model S body
+BARRIER_MATCH_M = 0.4            # sensor distance within this of the model's road-edge gap -> guardrail
+# distance (m) -> lean (m, away from the object)
+CAR_D = [0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0]
+CAR_LEAN = [0.30, 0.22, 0.15, 0.10, 0.07, 0.04, 0.0]
+BARRIER_D = [0.5, 1.0, 1.2, 1.4, 1.6, 1.7]
+BARRIER_LEAN = [0.20, 0.12, 0.08, 0.05, 0.025, 0.0]
+# lateral speed (m/s) by the pushing side's distance; one step faster if it closes in > 0.3 m/s
+RATE_D = [0.9, 1.2, 1.6]
+RATES = [0.25, 0.15, 0.10, 0.05]
+CLOSING_FAST = 0.3               # m/s
+RETURN_RATE = 0.03               # m/s
+HOLD_S = 2.0
+ROOM_FULL, ROOM_NONE = 2.0, 1.4  # m: room on the side we move toward
+
+
+def decode(dat) -> list[int]:
+  x = int.from_bytes(bytes(dat[:6]), 'little')
+  return [(x >> (9 * i)) & 511 for i in range(5)]
+
+
+class UltrasonicSides:
+  """Collects 0x20E/0x22E frames; robust per-sensor distance = 2nd lowest of the last 5 readings."""
+
+  def __init__(self) -> None:
+    self.hist = {(a, i): deque(maxlen=5) for a in (USS_FRONT, USS_REAR) for i in range(5)}
+    self.t_last = -1e9
+
+  def update(self, can_list, now: float) -> None:
+    for _, frames in can_list:
+      for f in frames:
+        addr, dat, src = f[0], f[1], f[2]
+        if src == 0 and (addr == USS_FRONT or addr == USS_REAR) and len(dat) >= 6:
+          for i, d in enumerate(decode(dat)):
+            self.hist[(addr, i)].append(d)
+          self.t_last = now
+
+  def _robust(self, addr: int, i: int) -> float:
+    h = self.hist[(addr, i)]
+    if len(h) < 2:
+      return NOTHING_CM / 100.0
+    return sorted(h)[1] / 100.0
+
+  def sides(self, now: float) -> dict | None:
+    if now - self.t_last > STALE_S:
+      return None
+    r = self._robust
+    return {
+      "lf": min(r(USS_FRONT, 0), r(USS_FRONT, 1)),
+      "rf": min(r(USS_FRONT, 3), r(USS_FRONT, 4)),
+      "lr": min(r(USS_REAR, 3), r(USS_REAR, 4)),
+      "rr": min(r(USS_REAR, 0), r(USS_REAR, 1)),
+    }
+
+
+def blindspot(sides: dict | None, v_ego: float) -> tuple[bool, bool]:
+  if sides is None or v_ego < BLINDSPOT_MIN_V:
+    return False, False
+  return (min(sides["lf"], sides["lr"]) < BLINDSPOT_M,
+          min(sides["rf"], sides["rr"]) < BLINDSPOT_M)
+
+
+def _rate_for(d: float, closing: float) -> float:
+  idx = int(np.searchsorted(RATE_D, d))          # 0 = closest band
+  if closing > CLOSING_FAST:
+    idx = max(idx - 1, 0)
+  return RATES[min(idx, len(RATES) - 1)]
+
+
+class LeanAway:
+  """Lateral offset (m, +right) away from close cars/guardrails, fed to the lane-centering target."""
+
+  def __init__(self) -> None:
+    self.offset = 0.0
+    self.hold = 0.0
+    self.hist = deque(maxlen=50)                 # (left, right) distances over the last 0.5 s
+
+  def _closing(self, i: int, d: float, dt: float) -> float:
+    """Lateral closing speed (m/s) over the last ~0.5 s; 0 unless the object was present throughout."""
+    if len(self.hist) < 10 or d >= 4.9 or max(h[i] for h in self.hist) >= 4.9:
+      return 0.0
+    return (self.hist[0][i] - d) / (len(self.hist) * dt)
+
+  def _push(self, d: float, edge_gap: float | None) -> float:
+    if d >= 4.9:
+      return 0.0
+    barrier = edge_gap is not None and abs(d - edge_gap) < BARRIER_MATCH_M
+    if barrier:
+      return float(np.interp(d, BARRIER_D, BARRIER_LEAN))
+    return float(np.interp(d, CAR_D, CAR_LEAN))
+
+  def update(self, active: bool, sides: dict | None, v_ego: float, left_edge_gap: float | None,
+             right_edge_gap: float | None, dt: float) -> float:
+    target, rate = 0.0, RETURN_RATE
+    if active and sides is not None and v_ego >= LEAN_MIN_V:
+      dl = min(sides["lf"], sides["lr"])
+      dr = sides["rf"]                               # rear right excluded (see module doc)
+      cl, cr = self._closing(0, dl, dt), self._closing(1, dr, dt)
+      self.hist.append((dl, dr))
+      push_l, push_r = self._push(dl, left_edge_gap), self._push(dr, right_edge_gap)
+      target = push_l - push_r
+      # room on the side we move toward (all sensors on that side, rear right included)
+      toward = min(sides["rf"], sides["rr"]) if target > 0 else dl
+      target *= float(np.clip((toward - ROOM_NONE) / (ROOM_FULL - ROOM_NONE), 0.0, 1.0))
+      if abs(target) > 1e-3:
+        d_push, c_push = (dl, cl) if target > 0 else (dr, cr)
+        rate = _rate_for(d_push, c_push)
+    else:
+      self.hist.clear()
+
+    growing = abs(target) > abs(self.offset) + 1e-3 or target * self.offset < 0
+    if growing or (abs(target) > 1e-3 and abs(target) >= abs(self.offset) - 1e-3):
+      self.hold = HOLD_S                         # still pushing: keep the hold topped up
+    if growing:
+      step = rate
+    else:
+      if self.hold > 0.0 and active:
+        self.hold -= dt
+        return self.offset
+      step = RETURN_RATE if active else max(RETURN_RATE, 0.1)
+    self.offset += float(np.clip(target - self.offset, -step * dt, step * dt))
+    return self.offset
+
+
+class LeanSteer:
+  """PI curvature bias (+ = toward +y = right) that moves the car `offset` m from where it normally sits.
+
+  The driving model keeps pulling back to its own line, so a plain target shift only gets a fraction of
+  the offset; the integral takes over that pull. Displacement is measured from the near lane lines,
+  relative to a slow baseline of where the car sits with no lean, so it never re-centres the car.
+  """
+  KI_S = 2.0                 # integral time constant (s)
+  I_MAX = 0.4                # m
+  A_MAX = 0.8                # m/s^2 lateral accel the bias may add
+  JERK = 0.6                 # m/s^3 rate limit on the bias
+  BASE_TAU = 20.0            # s
+
+  def __init__(self) -> None:
+    self.bias = 0.0
+    self.i = 0.0
+    self.base = None
+
+  def update(self, offset: float, v_ego: float, left_y, right_y, lines_ok: bool, dt: float) -> float:
+    v = max(v_ego, 1.0)
+    target = 0.0
+    if lines_ok and left_y is not None and right_y is not None and v_ego > 10.0:
+      disp = -0.5 * (left_y + right_y)            # car position from lane centre, +right
+      if self.base is None:
+        self.base = disp
+      if abs(offset) < 0.01:
+        self.base += (disp - self.base) * min(dt / self.BASE_TAU, 1.0)
+      err = offset - (disp - self.base)
+      if abs(offset) >= 0.01:
+        self.i = float(np.clip(self.i + err * dt / self.KI_S, -self.I_MAX, self.I_MAX))
+      else:
+        self.i *= max(1.0 - dt / 1.0, 0.0)
+      look = float(np.clip(v, 15.0, 35.0))
+      target = 2.0 * (err + self.i) / look ** 2
+      if abs(offset) < 0.01 and abs(self.i) < 0.01:
+        target = 0.0                              # nothing to do: never steer on lane-line noise
+      k_max = self.A_MAX / v ** 2
+      target = float(np.clip(target, -k_max, k_max))
+    else:
+      self.i *= max(1.0 - dt / 0.5, 0.0)
+    step = self.JERK / v ** 2 * dt
+    self.bias += float(np.clip(target - self.bias, -step, step))
+    return self.bias

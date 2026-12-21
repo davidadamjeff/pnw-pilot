@@ -498,7 +498,7 @@ class LaneCenteringController:
 
     try:
       v_ego = float(v_ego)
-      offset = float(t["offset"])
+      offset = float(t["offset"]) + float(getattr(self, "dynamic_offset", 0.0))  # ussassist-se lean
       e2e_authority = float(t["e2e_authority"])
     except (TypeError, ValueError, KeyError):
       # Shouldn't happen (t is always a sanitized dict with every key), but if it ever does, fail

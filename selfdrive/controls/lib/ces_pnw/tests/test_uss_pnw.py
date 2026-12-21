@@ -1,0 +1,162 @@
+"""ussassist-se: ultrasonic decode, blind spot, lean-away target and the lean steering loop."""
+import math
+
+from openpilot.selfdrive.controls.lib.uss_pnw import (USS_FRONT, USS_REAR, UltrasonicSides, LeanAway, LeanSteer,
+                                                       blindspot, decode)
+
+DT = 0.01
+
+
+def enc(vals, counter=0):
+  x = 0
+  for i, v in enumerate(vals):
+    x |= (v & 511) << (9 * i)
+  return x.to_bytes(6, 'little') + bytes([counter << 4, 0])
+
+
+def frames(front, rear):
+  return [(0, [(USS_FRONT, enc(front), 0), (USS_REAR, enc(rear), 0)])]
+
+
+def feed(s, front, rear, n=5, t0=0.0):
+  for k in range(n):
+    s.update(frames(front, rear), t0 + k * 0.05)
+  return t0 + (n - 1) * 0.05
+
+
+def sides(lf=5.0, rf=5.0, lr=5.0, rr=5.0):
+  return {"lf": lf, "rf": rf, "lr": lr, "rr": rr}
+
+
+def test_decode_roundtrip():
+  assert decode(enc([123, 500, 0, 511, 77])) == [123, 500, 0, 511, 77]
+
+
+def test_sides_mapping_and_stale():
+  s = UltrasonicSides()
+  t = feed(s, [500, 180, 500, 500, 210], [500, 230, 500, 140, 500])
+  d = s.sides(t)
+  assert d == {"lf": 1.8, "rf": 2.1, "lr": 1.4, "rr": 2.3}
+  assert s.sides(t + 0.6) is None
+
+
+def test_single_spike_ignored():
+  s = UltrasonicSides()
+  t = feed(s, [500] * 5, [500] * 5, n=4)
+  s.update(frames([60, 500, 500, 500, 500], [500] * 5), t + 0.05)
+  assert s.sides(t + 0.05)["lf"] == 5.0
+  s.update(frames([60, 500, 500, 500, 500], [500] * 5), t + 0.1)
+  assert s.sides(t + 0.1)["lf"] == 0.6
+
+
+def test_other_bus_ignored():
+  s = UltrasonicSides()
+  s.update([(0, [(USS_FRONT, enc([50] * 5), 1)])], 0.0)
+  assert s.sides(0.0) is None
+
+
+def test_blindspot():
+  assert blindspot(sides(lr=2.0), 25.0) == (True, False)
+  assert blindspot(sides(rf=2.4), 25.0) == (False, True)
+  assert blindspot(sides(lr=2.6, rf=2.6), 25.0) == (False, False)
+  assert blindspot(sides(lr=1.0), 10.0) == (False, False)
+  assert blindspot(None, 25.0) == (False, False)
+
+
+def run(la, n, s, v=30.0, lg=None, rg=None, active=True):
+  off = 0.0
+  for _ in range(n):
+    off = la.update(active, s, v, lg, rg, DT)
+  return off
+
+
+def test_car_close_left_moves_right():
+  la = LeanAway()
+  off = run(la, 100, sides(lf=1.0))
+  assert 0.13 < off < 0.17                     # 15 cm/s band at 1.0 m
+  off = run(la, 300, sides(lf=1.0))
+  assert abs(off - 0.22) < 1e-3
+
+
+def test_car_close_right_moves_left():
+  la = LeanAway()
+  assert run(la, 500, sides(rf=0.8)) < -0.29
+
+
+def test_rear_right_never_pushes():
+  la = LeanAway()
+  assert run(la, 300, sides(rr=0.8)) == 0.0
+
+
+def test_far_car_tiny_and_slow():
+  la = LeanAway()
+  off = run(la, 100, sides(lf=1.8))
+  assert 0.0 < off <= 0.04 + 1e-6
+
+
+def test_barrier_matched_to_road_edge_is_gentle():
+  la = LeanAway()
+  assert abs(run(la, 1000, sides(lf=1.0, lr=1.0), lg=1.1) - 0.12) < 1e-3
+  la = LeanAway()
+  assert run(la, 1000, sides(lf=1.6, lr=1.6), lg=1.5) < 0.03
+
+
+def test_both_sides_cancel_and_no_room():
+  la = LeanAway()
+  assert abs(run(la, 300, sides(lf=1.2, rf=1.2))) < 1e-6
+  la = LeanAway()
+  assert abs(run(la, 300, sides(lf=1.0, rr=1.3))) < 1e-6      # no room on the right
+
+
+def test_hold_then_slow_return():
+  la = LeanAway()
+  run(la, 500, sides(lf=1.0))
+  off = run(la, 190, sides())
+  assert abs(off - 0.22) < 2e-3                # held for 2 s
+  off = run(la, 300, sides())
+  assert 0.10 < off < 0.14                     # back at 3 cm/s
+
+
+def test_inactive_and_slow_release():
+  la = LeanAway()
+  run(la, 500, sides(lf=1.0))
+  assert run(la, 100, sides(lf=1.0), active=False) < 0.13
+  la = LeanAway()
+  assert run(la, 300, sides(lf=0.8), v=12.0) == 0.0
+
+
+def test_closing_fast_uses_quicker_rate():
+  la, lb = LeanAway(), LeanAway()
+  for k in range(60):
+    run(la, 1, sides(lf=1.5))
+    run(lb, 1, sides(lf=1.8 - 0.5 * k * DT))  # closing at 0.5 m/s, ends at 1.5 m
+  assert run(lb, 30, sides(lf=1.5)) > run(la, 30, sides(lf=1.5))
+
+
+def test_lean_steer_reaches_offset_against_model_pull():
+  """Kinematic car; the model steers back to its line by pure pursuit, the lean loop must win."""
+  ls = LeanSteer()
+  v, look = 30.0, 30.0
+  disp = psi = 0.0
+  hist = []
+  for k in range(1500):
+    offset = 0.0 if k < 200 else 0.25
+    y_err = -(disp + psi * look)
+    k_model = 2.0 * y_err / look ** 2
+    b = ls.update(offset, v, -1.75 - disp, 1.75 - disp, True, DT)
+    psi += v * (k_model + b) * DT
+    disp += v * psi * DT
+    hist.append(disp)
+    assert abs(b) * v ** 2 <= LeanSteer.A_MAX + 1e-9
+  assert abs(hist[-1] - 0.25) < 0.03
+  assert max(hist) < 0.25 * 1.3
+  assert abs(hist[199]) < 1e-9
+
+
+def test_lean_steer_idle_and_bad_lines():
+  ls = LeanSteer()
+  for _ in range(300):
+    assert ls.update(0.0, 30.0, -1.70, 1.80, True, DT) == 0.0
+  for _ in range(300):
+    b = ls.update(0.2, 30.0, None, None, False, DT)
+  assert b == 0.0 and math.isfinite(b)

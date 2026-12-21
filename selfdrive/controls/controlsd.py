@@ -16,6 +16,7 @@ from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.coopsteer_pnw import CoopSteerShadow, telemetry_fields as coop_telemetry_fields
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, lat_accel_limit, MIN_SPEED
 from openpilot.selfdrive.controls.lib.pnw_vehicle import LaneChangeLateral  # lcsmooth-se
+from openpilot.selfdrive.controls.lib.uss_pnw import LeanAway, LeanSteer, CAR_HALF_WIDTH  # ussassist-se
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle
 from openpilot.selfdrive.controls.lib.lane_centering import LaneCenteringController
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
@@ -116,6 +117,11 @@ class Controls:
     # hatch is the UI toggle, not this constructor. Tuning is a hot-reloaded JSON file, not Params.
     self.lane_centering = LaneCenteringController()
     self.lc_lateral = LaneChangeLateral()  # lcsmooth-se
+    self.lean = LeanAway()                 # ussassist-se
+    self.lean_steer = LeanSteer()
+    self._uss_on = True
+    self._uss_sides = None
+    self._uss_frame = 0
     # DisableLaneCentering is read at ~1 Hz, not every 100 Hz control tick (see
     # _read_lane_centering_enabled below) — a Params() disk read on every frame is unnecessary
     # here since a toggle flip only needs to take effect within about a second.
@@ -250,6 +256,32 @@ class Controls:
       device_pose = Pose.from_live_pose(self.sm['livePose'])
       self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_pose)
 
+  def _uss_lean(self, CS, CC, model_v2) -> float:
+    """ussassist-se: lateral offset (m, +right) from the ultrasonic side distances published by card."""
+    f = self._uss_frame
+    self._uss_frame += 1
+    if f % 100 == 0:
+      self._uss_on = self.params.get_bool("UltrasonicAssist")
+    if f % 5 == 0 and self._mem_params is not None:
+      s = self._mem_params.get("UltrasonicSides")
+      self._uss_sides = s if isinstance(s, dict) and time.monotonic() - float(s.get("t", 0.0)) < 0.5 else None
+    gaps = [None, None]
+    try:
+      edges, stds = model_v2.roadEdges, model_v2.roadEdgeStds
+      for i in (0, 1):
+        if len(edges) > i and len(edges[i].y) and len(stds) > i and stds[i] < 0.5:
+          gaps[i] = abs(float(edges[i].y[0])) - CAR_HALF_WIDTH
+    except (AttributeError, IndexError, TypeError, ValueError):
+      pass
+    active = (self._uss_on and CC.latActive and not (CS.leftBlinker or CS.rightBlinker)
+              and model_v2.meta.laneChangeState == LaneChangeState.off)
+    off = self.lean.update(active, self._uss_sides, CS.vEgo, gaps[0], gaps[1], DT_CTRL)
+    if f % 50 == 0 and (abs(off) > 0.005 or (self._uss_sides and min(self._uss_sides[k] for k in ("lf", "rf", "lr")) < 2.0)):
+      cloudlog.event("ussassist", off=round(off, 3), v=round(CS.vEgo, 1),
+                     sides={k: round(v, 2) for k, v in (self._uss_sides or {}).items() if k != "t"},
+                     edge=[None if g is None else round(g, 2) for g in gaps])
+    return off
+
   def _read_lane_centering_enabled(self) -> None:
     """
     lanecenter2pnw: refresh the lane-centering master-enable flag at ~1 Hz, not every 100 Hz control
@@ -355,6 +387,11 @@ class Controls:
     # or any of the controller's own gates below), update() returns new_desired_curvature unchanged,
     # so this is a byte-for-byte no-op path when the feature is off.
     self._read_lane_centering_enabled()
+    # ussassist-se: lean away from close cars / guardrails (ultrasonic), via the lane-centering target.
+    try:
+      self.lane_centering.dynamic_offset = self._uss_lean(CS, CC, model_v2)
+    except Exception:
+      self.lane_centering.dynamic_offset = 0.0
     lane_centered_curvature = self.lane_centering.update(
       new_desired_curvature,
       model_v2,
@@ -370,6 +407,20 @@ class Controls:
     # guarantees finiteness internally; this is the final guard before clip_curvature regardless.
     if math.isfinite(lane_centered_curvature):
       new_desired_curvature = lane_centered_curvature
+
+    # ussassist-se: steer the lean for real (the lane-centering nudge alone only gets part of the offset).
+    try:
+      ll, probs = model_v2.laneLines, model_v2.laneLineProbs
+      lines_ok = len(ll) > 2 and len(probs) > 2 and probs[1] > 0.5 and probs[2] > 0.5 and len(ll[1].y) and len(ll[2].y)
+      ly, ry = (float(ll[1].y[0]), float(ll[2].y[0])) if lines_ok else (None, None)
+      lines_ok = bool(lines_ok) and 2.6 < ry - ly < 4.6
+      lean_on = CC.latActive and model_v2.meta.laneChangeState == LaneChangeState.off and not (CS.leftBlinker or CS.rightBlinker)
+      lean_k = self.lean_steer.update(self.lane_centering.dynamic_offset if lean_on else 0.0, CS.vEgo, ly, ry,
+                                      lines_ok and lean_on, DT_CTRL)
+      if CC.latActive and math.isfinite(lean_k):
+        new_desired_curvature += lean_k
+    except Exception:
+      pass
 
     # lanecenter2pnw telemetry: publish the controller's status snapshot for the CES event logger
     # (selfdrived/ces_pnw.py reads it back over /dev/shm/params — same cross-process pattern as

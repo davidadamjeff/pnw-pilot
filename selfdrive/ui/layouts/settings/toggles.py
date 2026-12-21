@@ -195,6 +195,10 @@ DESCRIPTIONS = {
     "Copy drive logs (qlog and rlog) to your Home Assistant whenever the comma has a connection. " +
     "Keeps track of what is already there, so nothing is sent twice."
   ),
+  "UltrasonicAssist": tr_noop(
+    "Uses the car's parking sensors at speed: moves a little away in the lane from cars and barriers close alongside, " +
+    "and holds a lane change while something is beside you on that side. Off = neither."
+  ),
   "HaUploadAnyNetwork": tr_noop(
     "Upload on any connection, including the phone hotspot and metered networks (about 10 MB per minute of driving). " +
     "Off = only on unmetered Wi-Fi."
@@ -403,6 +407,12 @@ class TogglesLayout(Widget):
       "HaUploadSE": (
         lambda: tr("Upload Logs to Home Assistant"),
         DESCRIPTIONS["HaUploadSE"],
+        "speed_limit.png",
+        False,
+      ),
+      "UltrasonicAssist": (
+        lambda: tr("Ultrasonic Side Assist"),
+        DESCRIPTIONS["UltrasonicAssist"],
         "speed_limit.png",
         False,
       ),

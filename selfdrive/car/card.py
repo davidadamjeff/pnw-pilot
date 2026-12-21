@@ -19,6 +19,7 @@ from opendbc.car.fw_versions import ObdCallback
 from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
+from openpilot.selfdrive.controls.lib.uss_pnw import UltrasonicSides, blindspot as uss_blindspot  # ussassist-se
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.selfdrive.car.gear_park import GearParkWriter
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle
@@ -453,6 +454,25 @@ class Car:
       except Exception:
         pass
 
+  def _uss_step(self, can_list, CS) -> None:
+    if not hasattr(self, "_uss"):
+      self._uss = UltrasonicSides()
+      self._uss_mem = Params("/dev/shm/params")
+      self._uss_on = True
+      self._uss_frame = 0
+    now = time.monotonic()
+    self._uss.update(can_list, now)
+    if self._uss_frame % 100 == 0:
+      self._uss_on = self.params.get_bool("UltrasonicAssist")
+    self._uss_frame += 1
+    sides = self._uss.sides(now)
+    if self._uss_on:
+      bl, br = uss_blindspot(sides, CS.vEgo)
+      CS.leftBlindspot = bool(CS.leftBlindspot or bl)
+      CS.rightBlindspot = bool(CS.rightBlindspot or br)
+    if sides is not None and self._uss_frame % 10 == 0:
+      self._uss_mem.put_nonblocking("UltrasonicSides", dict(sides, t=now))
+
   def state_update(self) -> tuple[car.CarState, structs.RadarDataT | None]:
     """carState update loop, driven by can"""
 
@@ -461,6 +481,12 @@ class Car:
 
     # Update carState from CAN
     CS = self.CI.update(can_list)
+
+    # ussassist-se: Tesla ultrasonic side distances -> blind spot (lane-change hold) + controlsd lean.
+    try:
+      self._uss_step(can_list, CS)
+    except Exception:
+      pass
 
     # Update radar tracks from CAN
     RD: structs.RadarDataT | None = self.RI.update(can_list)

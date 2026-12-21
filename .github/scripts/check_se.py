@@ -50,11 +50,13 @@ MARKERS = {
   "selfdrive/controls/lib/vtsc_pnw/vtsc_controller.py": ['get("DisableVtsc")'],
   "selfdrive/controls/lib/pnw_vehicle.py": ["_XTRA_T_FOLLOW", "xtra: bool = False", "def lane_change_t_follow", "def chase_accel_cap", "_CHASE_CLOSE_ACCEL", "def soft_approach_floor", "def match_speed_floor", "class LaneChangeLateral", "def lane_change_roll_floor"],
   "selfdrive/controls/radard.py": ["_V_PRE_TAU", "self.v_pre.update(v_lead)"],
-  "selfdrive/controls/controlsd.py": ["self.lc_lateral.update("],
+  "selfdrive/controls/controlsd.py": ["self.lc_lateral.update(", "self.lean_steer.update(", "self._uss_lean("],
+  "selfdrive/car/card.py": ["self._uss_step(can_list, CS)"],
+  "selfdrive/controls/lib/uss_pnw.py": ["class UltrasonicSides", "class LeanAway", "class LeanSteer"],
   "selfdrive/controls/lib/longitudinal_planner.py": ["XtraFollow", "xtra=xtra", "lane_change_t_follow(", "chase_accel_cap(", "soft_approach_floor(", "lane_change_roll_floor(", "match_speed_floor("],
   "selfdrive/selfdrived/selfdrived.py": ["XtraFollow", 'pers = "xtra"'],
   "common/params_keys.h": ['"DisableVtsc"', '"PoliceReports"', '"AccidentReports"', '"HazardReports"', '"RoadClosureReports"', '"NavigationSE"', '"NavStateSE"', '"NavTurnDesires"', '"XtraFollow"'],
-  "selfdrive/ui/layouts/settings/toggles.py": ['"PoliceReports": (', '"HazardReports": (', "usage_summary", 'tr("Xtra")', "def _personality_button"],
+  "selfdrive/ui/layouts/settings/toggles.py": ['"PoliceReports": (', '"HazardReports": (', "usage_summary", 'tr("Xtra")', "def _personality_button", '"UltrasonicAssist": ('],
   ".gitmodules": ["https://github.com/dirkpetersen/pnw-panda.git", "https://github.com/dirkpetersen/pnw-opendbc.git"],
 }
 for f, needles in MARKERS.items():
