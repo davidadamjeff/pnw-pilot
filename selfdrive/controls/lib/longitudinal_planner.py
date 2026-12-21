@@ -262,6 +262,21 @@ class LongitudinalPlanner:
       dt=self.dt,
       xtra=xtra,
     )
+    # lcmerge-se: accept the short gap to the new-lane car during/just after a lane change.
+    try:
+      lane_changing = sm['modelV2'].meta.laneChangeState in (log.LaneChangeState.laneChangeStarting,
+                                                             log.LaneChangeState.laneChangeFinishing)
+    except Exception:
+      lane_changing = False
+    lc_t = self.veh.lane_change_t_follow(
+      lane_changing,
+      sm['radarState'].leadOne if sm.alive['radarState'] else None,
+      sm['carState'].vEgo,
+      get_T_FOLLOW(personality) if t_follow_override is None else t_follow_override,
+      dt=self.dt,
+    )
+    if lc_t is not None:
+      t_follow_override = lc_t
     self.mpc.update(sm['radarState'], v_cruise, personality=sm['selfdriveState'].personality,
                      t_follow_override=t_follow_override)
 

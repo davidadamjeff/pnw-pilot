@@ -47,12 +47,21 @@ _TIGHT_SLEW_S_PER_S = 0.05
 _TIGHT_DT_DEFAULT = 0.05             # planner tick (DT_MDL) when the caller doesn't pass one
 # xtra-se: the "Xtra" driving personality (param XtraFollow, any car). It rides on top of Aggressive
 # (LongitudinalPersonality stays 0, so mapd and everything else keyed on the 3-value enum is unchanged)
-# and asks for a SHORTER highway gap than Aggressive's 1.25 s, through the same calm-lead gate + slew
-# as tightfollow2pnw. Below _XTRA_MIN_V the target stays at the baseline (the gap only shrinks on
-# highway-speed roads). The planner also runs Xtra with Standard's jerk factor, so it is as smooth as
-# Standard/Relaxed rather than as twitchy as Aggressive (jerk factor 0.5).
+# and holds a FIXED 1.0 s gap at all speeds (driver's choice 2026-12-21: no calm-lead wait, no speed
+# floor). The planner runs Xtra with Standard's jerk factor, so it is as smooth as Standard/Relaxed
+# rather than as twitchy as Aggressive (jerk factor 0.5).
 _XTRA_T_FOLLOW = 1.0
-_XTRA_MIN_V = 60.0 / 3.6             # m/s (60 km/h)
+
+# lcmerge-se: soft gap after a lane change. When the car changes lanes, the camera picks up the car
+# ahead in the NEW lane, often closer than the personality gap; the MPC then braked hard mid-change
+# (2026-12-21 logs: ~8 of 17 changes, down to -1.7 m/s^2 for a 0.7 s gap). During the change and
+# _LCM_HOLD_S after it, the desired gap may shrink to the gap that actually exists (never below
+# _LCM_MIN_T), then it grows back to the normal gap at _LCM_RECOVER_S_PER_S. Relative-speed braking is
+# untouched: a slower or braking car ahead is still matched by the MPC, and FCW is unchanged.
+_LCM_MIN_T = 0.5                     # s, floor for the accepted gap
+_LCM_HOLD_S = 3.0                    # s after the lane change ends that a new short gap is still accepted
+_LCM_RECOVER_S_PER_S = 0.1           # s of gap regained per second (0.5 -> 1.25 s in ~7.5 s)
+_LCM_STOP_DISTANCE = 6.0             # m, long_mpc STOP_DISTANCE (kept local: no long_mpc import here)
 
 # standstillsoft2pnw: the launch accel ramp rises to this ceiling by launch_v (slightly above the stock
 # ~2.0 m/s^2 max so the cap never binds the normal accel envelope at/after launch_v).
@@ -607,6 +616,9 @@ class PnwVehicle:
     self._tight_stable_s: float = 0.0
     self._tight_prev_drel: float | None = None
     self._tight_t_follow: float | None = None
+    # lcmerge-se: lane-change soft-gap state (see lane_change_t_follow)
+    self._lcm_t: float | None = None
+    self._lcm_hold: float = 0.0
     # read the tunable ramp ONCE at construction (defensive; defaults when absent = the intended ramp)
     self._curve_cfg = _load_curve_config()
 
@@ -892,12 +904,14 @@ class PnwVehicle:
     Directionality is deliberate and asymmetric in the safe sense: `target` is clamped into
     [tight, baseline], so this can only ever ask for a gap between the two — it can never tighten
     past _TIGHT_AGGRESSIVE_T_FOLLOW nor loosen beyond the personality's own baseline."""
-    # xtra-se: Xtra (any car) uses the same gate/slew with a deeper target, highway speeds only.
-    xtra = bool(xtra) and personality == log.LongitudinalPersonality.aggressive
-    if not xtra and (not self.tight_aggressive_follow or personality != log.LongitudinalPersonality.aggressive):
+    # xtra-se: Xtra (any car) holds a fixed short gap, always.
+    if bool(xtra) and personality == log.LongitudinalPersonality.aggressive:
+      self._tight_reset()
+      return _XTRA_T_FOLLOW
+    if not self.tight_aggressive_follow or personality != log.LongitudinalPersonality.aggressive:
       self._tight_reset()
       return None
-    tight_t = _XTRA_T_FOLLOW if xtra else _TIGHT_AGGRESSIVE_T_FOLLOW
+    tight_t = _TIGHT_AGGRESSIVE_T_FOLLOW
 
     step_dt = _TIGHT_DT_DEFAULT if dt is None else float(dt)
     if not math.isfinite(step_dt) or step_dt <= 0.0:
@@ -908,10 +922,7 @@ class PnwVehicle:
     v_ego_f = float(v_ego) if math.isfinite(float(v_ego)) else 0.0
 
     lo, hi = min(tight_t, base), max(tight_t, base)
-    calm = self._tight_lead_is_calm(lead, v_ego_f, step_dt)
-    if xtra and v_ego_f < _XTRA_MIN_V:
-      calm = False                                  # xtra-se: tighter gap on highway-speed roads only
-    target = tight_t if calm else base
+    target = tight_t if self._tight_lead_is_calm(lead, v_ego_f, step_dt) else base
     target = _clamp(target, lo, hi)
 
     cur = base if self._tight_t_follow is None else self._tight_t_follow
@@ -924,4 +935,45 @@ class PnwVehicle:
     # runs (keeps the override genuinely inert whenever it isn't doing anything).
     if abs(cur - base) < 1e-3:
       return None
+    return cur
+
+  def lane_change_t_follow(self, lane_changing: bool, lead, v_ego: float, base: float,
+                           dt: float | None = None) -> float | None:
+    """lcmerge-se: a T_FOLLOW override (s) that accepts the short gap found after a lane change.
+
+    Returns None when inactive (normal gap). While changing lanes and for _LCM_HOLD_S after, the
+    accepted gap may drop to the gap that exists now ((dRel - stop distance) / v_ego), floored at
+    _LCM_MIN_T. It always regains toward `base` at _LCM_RECOVER_S_PER_S, and outside the window
+    it can only grow."""
+    step_dt = _TIGHT_DT_DEFAULT if dt is None else float(dt)
+    if not math.isfinite(step_dt) or step_dt <= 0.0:
+      step_dt = _TIGHT_DT_DEFAULT
+    try:
+      base_f = float(base)
+      v = float(v_ego)
+    except (TypeError, ValueError):
+      self._lcm_t = None
+      return None
+    if not (math.isfinite(base_f) and math.isfinite(v)):
+      self._lcm_t = None
+      return None
+
+    self._lcm_hold = _LCM_HOLD_S if lane_changing else max(self._lcm_hold - step_dt, 0.0)
+    in_window = lane_changing or self._lcm_hold > 0.0
+
+    cur = base_f if self._lcm_t is None else self._lcm_t
+    cur = min(cur + _LCM_RECOVER_S_PER_S * step_dt, base_f)
+    if in_window and v > 5.0 and lead is not None:
+      try:
+        have = bool(lead.status) and math.isfinite(float(lead.dRel))
+      except (AttributeError, TypeError, ValueError):
+        have = False
+      if have:
+        gap = (float(lead.dRel) - _LCM_STOP_DISTANCE) / v
+        cur = min(cur, max(gap, _LCM_MIN_T))
+    cur = max(cur, min(_LCM_MIN_T, base_f))
+    if base_f - cur < 1e-3:
+      self._lcm_t = None
+      return None
+    self._lcm_t = cur
     return cur

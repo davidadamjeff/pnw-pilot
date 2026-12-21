@@ -32,8 +32,7 @@ DESCRIPTIONS = {
   ),
   "DisengageOnAccelerator": tr_noop("When enabled, pressing the accelerator pedal will disengage openpilot."),
   "LongitudinalPersonality": tr_noop(
-    "Standard is recommended. Xtra follows like Aggressive in town but keeps a shorter 1.0 s gap at highway speeds once the car ahead is steady, " +
-    "and drives as smoothly as Standard. In aggressive mode, openpilot will follow lead cars closer and be more aggressive with the gas and brake. " +
+    "Standard is recommended. Xtra keeps a short 1.0 s gap at all speeds and drives as smoothly as Standard. In aggressive mode, openpilot will follow lead cars closer and be more aggressive with the gas and brake. " +
     "In relaxed mode openpilot will stay further away from lead cars. On supported cars, you can cycle through these personalities with " +
     "your steering wheel distance button."
   ),

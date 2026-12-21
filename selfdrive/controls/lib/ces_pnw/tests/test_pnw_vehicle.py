@@ -518,35 +518,49 @@ def _tesla():
   return PnwVehicle(FakeCP("TESLA_MODEL_S_HW3", "tesla", op_long=True))
 
 
-def _settle_xtra(veh, lead, v_ego, ticks=400, personality=AGGRESSIVE, baseline=BASE):
+def test_xtra_is_a_fixed_short_gap_at_any_speed():
+  veh = _tesla()
+  for v in (30 / 3.6, 100 / 3.6):
+    for lead in (FakeLead(v_lead_k=v), FakeLead(v_lead_k=v - 5.0), None):
+      assert veh.aggressive_t_follow(AGGRESSIVE, lead=lead, v_ego=v, baseline=BASE, dt=DT, xtra=True) == pv._XTRA_T_FOLLOW
+
+
+def test_xtra_needs_the_aggressive_slot():
+  assert _tesla().aggressive_t_follow(STANDARD, lead=FakeLead(), v_ego=28.0, baseline=1.45, dt=DT, xtra=True) is None
+
+
+# --- lcmerge-se: soft gap after a lane change ------------------------------------------------------
+def test_lcm_inactive_without_lane_change():
+  veh = _tesla()
+  for _ in range(100):
+    assert veh.lane_change_t_follow(False, FakeLead(d_rel=20.0), 31.0, 1.25, dt=DT) is None
+
+
+def test_lcm_accepts_the_short_new_lane_gap_then_recovers():
+  veh, v = _tesla(), 31.4
   out = None
-  for _ in range(ticks):
-    out = veh.aggressive_t_follow(personality, lead=lead, v_ego=v_ego, baseline=baseline, dt=DT, xtra=True)
-  return out
-
-
-def test_xtra_tightens_tesla_on_the_highway():
-  v = 100 / 3.6
-  assert _settle_xtra(_tesla(), FakeLead(v_lead_k=v), v_ego=v) == pv._XTRA_T_FOLLOW
-
-
-def test_xtra_keeps_the_aggressive_gap_in_town():
-  v = 50 / 3.6
-  assert _settle_xtra(_tesla(), FakeLead(v_lead_k=v), v_ego=v) is None
-
-
-def test_xtra_needs_aggressive_slot_and_a_calm_lead():
-  v = 100 / 3.6
-  assert _settle_xtra(_tesla(), FakeLead(v_lead_k=v), v_ego=v, personality=STANDARD, baseline=1.45) is None
-  assert _settle_xtra(_tesla(), FakeLead(v_lead_k=v + 4.0), v_ego=v) is None     # closing fast -> baseline
-  assert _settle_xtra(_tesla(), None, v_ego=v) is None                           # no lead -> baseline
-
-
-def test_xtra_slews_never_steps():
-  veh, v, prev = _tesla(), 100 / 3.6, BASE
-  for _ in range(600):
-    out = veh.aggressive_t_follow(AGGRESSIVE, lead=FakeLead(v_lead_k=v), v_ego=v, baseline=BASE, dt=DT, xtra=True)
-    cur = BASE if out is None else out
-    assert pv._XTRA_T_FOLLOW - 1e-9 <= cur <= BASE + 1e-9
-    assert abs(cur - prev) <= pv._TIGHT_SLEW_S_PER_S * DT + 1e-9
+  for _ in range(40):                                   # 2 s of lane change, new car at 23 m
+    out = veh.lane_change_t_follow(True, FakeLead(d_rel=23.0), v, 1.25, dt=DT)
+  assert abs(out - (23.0 - 6.0) / v) < 0.01             # the gap that exists: (23-6)/31.4 = 0.54 s
+  prev = out
+  for _ in range(int(20 / DT)):                         # lane change over; gap may only grow, slowly
+    out = veh.lane_change_t_follow(False, FakeLead(d_rel=23.0), v, 1.25, dt=DT)
+    cur = 1.25 if out is None else out
+    assert cur >= prev - 1e-9 or veh._lcm_hold > 0
+    assert cur - prev <= pv._LCM_RECOVER_S_PER_S * DT + 1e-9
     prev = cur
+  assert out is None                                    # fully back to the normal gap
+
+
+def test_lcm_never_below_floor_and_never_above_base():
+  veh = _tesla()
+  for d in (3.0, 8.0, 15.0, 60.0, 200.0):
+    out = veh.lane_change_t_follow(True, FakeLead(d_rel=d), 30.0, 1.0, dt=DT)
+    assert out is None or pv._LCM_MIN_T - 1e-9 <= out <= 1.0
+
+
+def test_lcm_ignores_missing_or_bad_lead():
+  veh = _tesla()
+  assert veh.lane_change_t_follow(True, None, 30.0, 1.25, dt=DT) is None
+  assert veh.lane_change_t_follow(True, FakeLead(status=False, d_rel=10.0), 30.0, 1.25, dt=DT) is None
+  assert veh.lane_change_t_follow(True, FakeLead(d_rel=10.0), float("nan"), 1.25, dt=DT) is None
