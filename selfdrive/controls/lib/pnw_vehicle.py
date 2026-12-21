@@ -72,6 +72,7 @@ _CHASE_MAX_ACCEL = 0.8               # m/s^2, gas cap while following a steady/f
 _CHASE_MIN_V = 5.0                   # m/s, below this (stop-and-go launch) only the "slowing" cap applies
 _CHASE_SLOW_ALEAD = -0.3             # m/s^2, lead decel that counts as "slowing"
 _CHASE_SLOW_VREL = 1.0               # m/s, lead this much slower than us counts as "slowing"
+_CHASE_CLOSE_ACCEL = 0.2             # m/s^2, gas cap when only closing a gap to a lead no faster than us
 
 # standstillsoft2pnw: the launch accel ramp rises to this ceiling by launch_v (slightly above the stock
 # ~2.0 m/s^2 max so the cap never binds the normal accel envelope at/after launch_v).
@@ -1013,4 +1014,8 @@ class PnwVehicle:
       self._chase_slowing = al < _CHASE_SLOW_ALEAD or vl < v - _CHASE_SLOW_VREL
     if self._chase_slowing:
       return 0.0
-    return _CHASE_MAX_ACCEL if v >= _CHASE_MIN_V else None
+    if v < _CHASE_MIN_V:
+      return None
+    # lead no faster than us: we're only closing a gap -> do it gently (2026-12-21: crept from 72 m to
+    # 37 m at 0.35 m/s^2 behind a same-speed lead, then had to brake when it eased off).
+    return _CHASE_CLOSE_ACCEL if vl <= v + 0.5 else _CHASE_MAX_ACCEL

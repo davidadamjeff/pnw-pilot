@@ -575,6 +575,7 @@ def test_chase_no_cap_without_close_lead():
 
 def test_chase_caps_gas_behind_a_steady_lead():
   assert _tesla().chase_accel_cap(FakeLead(d_rel=50.0, v_lead_k=31.0, a_lead_k=1.0), 30.0) == pv._CHASE_MAX_ACCEL
+  assert _tesla().chase_accel_cap(FakeLead(d_rel=70.0, v_lead_k=30.0, a_lead_k=0.0), 30.0) == pv._CHASE_CLOSE_ACCEL
 
 
 def test_chase_no_gas_while_lead_slows_with_hysteresis():

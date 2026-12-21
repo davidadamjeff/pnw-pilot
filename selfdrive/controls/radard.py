@@ -124,11 +124,19 @@ class VisionLeadFilter:
   # a lead SWAP (a different car cutting in) looks like a step change in v_lead that the filter must
   # not smooth over across ~1s -- reset outright past this jump instead of dragging toward it.
   _SWAP_JUMP_MS = 8.0
+  # visionsmooth-se: the KF above uses the RADAR gain (time constant ~0.25 s), which still passed
+  # 1-s vision vLead dips of 10-15 km/h (120 -> 105 -> 113 km/h, aLeadK -2.7..-3.6) straight to the
+  # MPC; through the v^2/(2*COMFORT_BRAKE) term that is ~50 m of phantom obstacle distance, and the
+  # car braked at -1.4..-1.6 m/s^2 for nothing (2026-12-21, Tesla, Xtra 1.0 s gap). Pre-smooth the
+  # raw vision vLead with this low-pass before the KF. dRel stays raw, so a lead that really brakes
+  # still closes the distance immediately in the MPC.
+  _V_PRE_TAU = 0.5
 
   def __init__(self, kalman_params: KalmanParams):
     self._kalman_params = kalman_params
     self.kf: KF1D | None = None
     self.aLeadTau = FirstOrderFilter(_LEAD_ACCEL_TAU, 0.45, DT_MDL)
+    self.v_pre = FirstOrderFilter(0.0, self._V_PRE_TAU, DT_MDL)   # visionsmooth-se
 
   def reset(self) -> None:
     self.kf = None
@@ -137,8 +145,9 @@ class VisionLeadFilter:
     kp = self._kalman_params
     if self.kf is None or abs(v_lead - self.kf.x[SPEED][0]) > self._SWAP_JUMP_MS:
       self.kf = KF1D([[v_lead], [0.0]], kp.A, kp.C, kp.K)
+      self.v_pre.x = v_lead                       # visionsmooth-se: restart the low-pass on the new car
     else:
-      self.kf.update(v_lead)
+      self.kf.update(self.v_pre.update(v_lead))   # visionsmooth-se: smoothed vision speed into the KF
     v_lead_k = float(self.kf.x[SPEED][0])
     a_lead_k = float(self.kf.x[ACCEL][0])
     # Learn if constant acceleration (same rule as Track.update)
