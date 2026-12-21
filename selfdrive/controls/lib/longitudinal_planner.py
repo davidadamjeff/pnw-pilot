@@ -309,6 +309,11 @@ class LongitudinalPlanner:
                                                 v_ego, getattr(self, "_t_follow_used", 1.45))
       if soft_floor is not None:
         output_a_target_mpc = max(output_a_target_mpc, soft_floor)
+      # followband-se: steady following -> roll along through distance jitter.
+      band = self.veh.follow_band(sm['radarState'].leadOne if sm.alive['radarState'] else None,
+                                  v_ego, getattr(self, "_t_follow_used", 1.45))
+      if band is not None:
+        output_a_target_mpc = min(max(output_a_target_mpc, band[0]), band[1])
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
