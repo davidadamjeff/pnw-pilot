@@ -73,6 +73,18 @@ _CHASE_MIN_V = 5.0                   # m/s, below this (stop-and-go launch) only
 _CHASE_SLOW_ALEAD = -0.3             # m/s^2, lead decel that counts as "slowing"
 _CHASE_SLOW_VREL = 1.0               # m/s, lead this much slower than us counts as "slowing"
 _CHASE_CLOSE_ACCEL = 0.2             # m/s^2, gas cap when only closing a gap to a lead no faster than us
+_CHASE_CLOSING_LOOKAHEAD_S = 6.0     # s, extra range = closing speed * this (138 vs 110 km/h -> +47 m)
+
+# softapproach-se: don't brake much harder than the approach needs. 2026-12-21 (138 km/h onto a car
+# ~25 km/h slower, first seen at ~115 m by the camera): the MPC braked at -1.7 m/s^2 where a constant
+# ~0.15-0.25 m/s^2 would have matched speeds at the normal gap. Lead-induced MPC braking is floored at
+# -(_SOFT_K * a_needed + _SOFT_MARGIN), a_needed = closing^2 / (2 * room), room = dRel minus the gap
+# we'd hold at the lead's speed. Off (None) when the room is small, the lead is braking hard, or there
+# is no lead; as a lead really slows, a_needed rises and the floor relaxes on its own.
+_SOFT_K = 1.5
+_SOFT_MARGIN = 0.5                   # m/s^2
+_SOFT_MIN_ROOM = 10.0                # m, below this the floor is off (MPC brakes freely)
+_SOFT_LEAD_HARD_BRAKE = -2.5         # m/s^2 filtered aLeadK: lead braking this hard -> floor off
 
 # standstillsoft2pnw: the launch accel ramp rises to this ceiling by launch_v (slightly above the stock
 # ~2.0 m/s^2 max so the cap never binds the normal accel envelope at/after launch_v).
@@ -990,7 +1002,7 @@ class PnwVehicle:
     self._lcm_t = cur
     return cur
 
-  def chase_accel_cap(self, lead, v_ego: float) -> float | None:
+  def chase_accel_cap(self, lead, v_ego: float, t_follow: float = 1.25) -> float | None:
     """nochase-se: max positive accel (m/s^2) while following a close lead, or None (no cap).
 
     0.0 while the lead is slowing (aLeadK < -0.3) or slower than us by > 1 m/s, with hysteresis
@@ -1005,7 +1017,10 @@ class PnwVehicle:
     except (AttributeError, TypeError, ValueError):
       self._chase_slowing = False
       return None
-    if not all(math.isfinite(x) for x in (v, d, vl, al)) or d > _CHASE_GAP_S * max(v, 1.0):
+    # range: a time gap of _CHASE_GAP_S, plus more when we're closing fast on a slower car, so the gas
+    # comes off early (coast) instead of holding speed and braking late.
+    reach = _CHASE_GAP_S * max(v, 1.0) + max(v - vl, 0.0) * _CHASE_CLOSING_LOOKAHEAD_S if math.isfinite(vl) else 0.0
+    if not all(math.isfinite(x) for x in (v, d, vl, al)) or d > reach:
       self._chase_slowing = False
       return None
     if self._chase_slowing:
@@ -1013,9 +1028,39 @@ class PnwVehicle:
     else:
       self._chase_slowing = al < _CHASE_SLOW_ALEAD or vl < v - _CHASE_SLOW_VREL
     if self._chase_slowing:
+      # earlyease-se: closing on a slower car -> start easing off NOW at the decel the approach needs
+      # (constant decel to match its speed at the normal gap), instead of holding speed until the MPC
+      # must brake late and hard. Capped at -1.0 m/s^2 forced; anything harder stays the MPC's job.
+      closing = v - vl
+      room = d - (float(t_follow) * max(vl, 0.0) + _LCM_STOP_DISTANCE)
+      if closing > 0.0 and room > _SOFT_MIN_ROOM and math.isfinite(room):
+        return -min(closing * closing / (2.0 * room), 1.0)
       return 0.0
     if v < _CHASE_MIN_V:
       return None
     # lead no faster than us: we're only closing a gap -> do it gently (2026-12-21: crept from 72 m to
     # 37 m at 0.35 m/s^2 behind a same-speed lead, then had to brake when it eased off).
     return _CHASE_CLOSE_ACCEL if vl <= v + 0.5 else _CHASE_MAX_ACCEL
+
+  def soft_approach_floor(self, lead, v_ego: float, t_follow: float) -> float | None:
+    """softapproach-se: lowest accel (m/s^2, negative) allowed for LEAD-induced MPC braking, or None.
+
+    Uses the filtered lead speed/accel and the raw dRel. The caller applies it to the MPC output only
+    when the MPC's source is a lead, so braking for curves, speed limits, stops or the e2e model is
+    never limited."""
+    try:
+      if lead is None or not bool(lead.status):
+        return None
+      v, d, vl, al, tf = float(v_ego), float(lead.dRel), float(lead.vLeadK), float(lead.aLeadK), float(t_follow)
+    except (AttributeError, TypeError, ValueError):
+      return None
+    if not all(math.isfinite(x) for x in (v, d, vl, al, tf)) or al < _SOFT_LEAD_HARD_BRAKE:
+      return None
+    closing = v - vl
+    if closing <= 0.0:
+      return None
+    room = d - (tf * max(vl, 0.0) + _LCM_STOP_DISTANCE)
+    if room < _SOFT_MIN_ROOM:
+      return None
+    a_needed = closing * closing / (2.0 * room)
+    return -(_SOFT_K * a_needed + _SOFT_MARGIN)

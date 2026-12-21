@@ -203,7 +203,8 @@ class LongitudinalPlanner:
     # accel_clip[0] is untouched. Lightning-only — the Tesla path returns +inf (min leaves it unchanged).
     accel_clip[1] = min(accel_clip[1], self.veh.gentle_launch_accel(v_ego))
     # nochase-se: no hard gas toward a close lead; no gas at all while that lead is slowing down.
-    chase_cap = self.veh.chase_accel_cap(sm['radarState'].leadOne if sm.alive['radarState'] else None, v_ego)
+    chase_cap = self.veh.chase_accel_cap(sm['radarState'].leadOne if sm.alive['radarState'] else None, v_ego,
+                                         getattr(self, "_t_follow_used", 1.45))
     if chase_cap is not None:
       accel_clip[1] = min(accel_clip[1], chase_cap)
 
@@ -281,6 +282,7 @@ class LongitudinalPlanner:
     )
     if lc_t is not None:
       t_follow_override = lc_t
+    self._t_follow_used = get_T_FOLLOW(personality) if t_follow_override is None else float(t_follow_override)  # softapproach-se
     self.mpc.update(sm['radarState'], v_cruise, personality=sm['selfdriveState'].personality,
                      t_follow_override=t_follow_override)
 
@@ -301,6 +303,12 @@ class LongitudinalPlanner:
     action_t =  self.CP.longitudinalActuatorDelay + DT_MDL
     output_a_target_mpc, output_should_stop_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
                                                                         action_t=action_t, vEgoStopping=self.CP.vEgoStopping)
+    # softapproach-se: lead-induced MPC braking no harder than the approach needs (see pnw_vehicle).
+    if self.mpc.source in (LongitudinalPlanSource.lead0, LongitudinalPlanSource.lead1):
+      soft_floor = self.veh.soft_approach_floor(sm['radarState'].leadOne if sm.alive['radarState'] else None,
+                                                v_ego, getattr(self, "_t_follow_used", 1.45))
+      if soft_floor is not None:
+        output_a_target_mpc = max(output_a_target_mpc, soft_floor)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 

@@ -580,11 +580,40 @@ def test_chase_caps_gas_behind_a_steady_lead():
 
 def test_chase_no_gas_while_lead_slows_with_hysteresis():
   veh = _tesla()
-  assert veh.chase_accel_cap(FakeLead(d_rel=50.0, v_lead_k=31.0, a_lead_k=-0.5), 30.0) == 0.0
+  assert veh.chase_accel_cap(FakeLead(d_rel=50.0, v_lead_k=31.0, a_lead_k=-0.5), 30.0) == 0.0   # not closing: no gas
   assert veh.chase_accel_cap(FakeLead(d_rel=50.0, v_lead_k=31.0, a_lead_k=-0.2), 30.0) == 0.0   # still held
   assert veh.chase_accel_cap(FakeLead(d_rel=50.0, v_lead_k=31.0, a_lead_k=0.0), 30.0) == pv._CHASE_MAX_ACCEL
-  assert veh.chase_accel_cap(FakeLead(d_rel=50.0, v_lead_k=28.0, a_lead_k=0.0), 30.0) == 0.0     # slower lead
+  assert veh.chase_accel_cap(FakeLead(d_rel=80.0, v_lead_k=28.0, a_lead_k=0.0), 30.0) < 0.0      # slower lead: ease off
 
 
 def test_chase_leaves_low_speed_launch_alone():
   assert _tesla().chase_accel_cap(FakeLead(d_rel=8.0, v_lead_k=3.0, a_lead_k=1.0), 2.0) is None
+
+
+def test_chase_no_gas_early_when_closing_fast():
+  v, vl = 138 / 3.6, 110 / 3.6
+  out = _tesla().chase_accel_cap(FakeLead(d_rel=170.0, v_lead_k=vl), v)            # beyond 3.5 s, ease off early
+  assert -0.5 < out < 0.0
+  assert _tesla().chase_accel_cap(FakeLead(d_rel=170.0, v_lead_k=v), v) is None      # same speed: out of range
+
+
+# --- softapproach-se --------------------------------------------------------------------------------
+def test_soft_floor_on_a_long_approach():
+  # 136 km/h onto a car at 120 km/h, 110 m ahead, Xtra 1.0 s: needs ~0.15 m/s^2 -> floor ~ -0.73
+  out = _tesla().soft_approach_floor(FakeLead(d_rel=110.0, v_lead_k=120 / 3.6, a_lead_k=-1.2), 136 / 3.6, 1.0)
+  assert -0.9 < out < -0.6
+
+
+def test_soft_floor_off_when_close_braking_or_not_closing():
+  veh = _tesla()
+  assert veh.soft_approach_floor(FakeLead(d_rel=34.0, v_lead_k=30.0), 32.0, 1.0) is None          # no room
+  assert veh.soft_approach_floor(FakeLead(d_rel=110.0, v_lead_k=30.0, a_lead_k=-3.0), 37.0, 1.0) is None  # lead brakes hard
+  assert veh.soft_approach_floor(FakeLead(d_rel=110.0, v_lead_k=38.0), 37.0, 1.0) is None          # not closing
+  assert veh.soft_approach_floor(None, 37.0, 1.0) is None
+
+
+def test_soft_floor_relaxes_as_need_grows():
+  veh = _tesla()
+  far = veh.soft_approach_floor(FakeLead(d_rel=110.0, v_lead_k=30.0), 38.0, 1.0)
+  near = veh.soft_approach_floor(FakeLead(d_rel=60.0, v_lead_k=30.0), 38.0, 1.0)
+  assert near < far                                                                               # more braking allowed
