@@ -1,4 +1,4 @@
-"""ussview-se: the parking sensors' side distances on the onroad view, while something is within 2.5 m.
+"""ussview-se: the parking sensors' side distances on the onroad view, while something is within 2 m.
 
 Left and right edge, middle height: one pill per side with the nearest distance (front or rear sensor).
 White from 1.25 m (nothing happens), amber below 1.25 m (the car moves away), red below 0.8 m.
@@ -14,7 +14,7 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 
-SHOW_M = 2.5
+SHOW_M = 2.0
 LEAN_M = 1.25
 CLOSE_M = 0.8
 _REFRESH_S = 0.1
