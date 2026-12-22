@@ -33,6 +33,8 @@ LATV_WINDOW_S = 1.0         # s of history for the lateral speed
 LC_PERIOD_S = 0.5
 GAP_T = 1.0                 # s, Xtra following time for a_match
 STOP_DISTANCE = 6.0
+# sideradar-se: live use (planner), only where the radar can tell the lanes apart reliably
+LIVE_D_MAX = 50.0           # m
 
 
 def _interp_line(line, d):
@@ -88,6 +90,7 @@ class AdjLaneShadow:
     Returns the records produced this call (also queued in self.out)."""
     recs = []
     seen = set()
+    live_cut = None             # sideradar-se: (d, vL) of the nearest neighbour car moving into our lane now
     lanes: dict[str, list] = {"left": [], "right": [], "own": []}
     for tid, d, y_rel, v_lead, a_lead in tracks:
       if not (0.0 < d <= MAX_D) or not math.isfinite(v_lead) or v_lead < MIN_MOVING_V:
@@ -111,10 +114,13 @@ class AdjLaneShadow:
       while h and t - h[0][0] > LATV_WINDOW_S:
         h.pop(0)
       # cut-in warning: neighbour car close to / over our line and moving toward it
+      latv = 0.0
+      if len(h) >= 3 and h[-1][0] - h[0][0] > 0.5:
+        latv = -(h[-1][1] - h[0][1]) / (h[-1][0] - h[0][0])        # + = moving toward our lane
+      if lane in ("left", "right") and d <= LIVE_D_MAX and edge < CUTIN_EDGE_M and latv > CUTIN_LATV:
+        if live_cut is None or d < live_cut[0]:
+          live_cut = (d, v_lead)
       if lane in ("left", "right") and d <= CUTIN_D_MAX and t - self.last_warn.get(tid, -1e9) > CUTIN_COOLDOWN_S:
-        latv = 0.0
-        if len(h) >= 3 and h[-1][0] - h[0][0] > 0.5:
-          latv = -(h[-1][1] - h[0][1]) / (h[-1][0] - h[0][0])      # + = moving toward our lane
         if edge < CUTIN_EDGE_M and latv > CUTIN_LATV:
           r = {"t": round(t, 2), "ev": "cutin", "id": tid, "side": lane, "d": round(d, 1), "edge": round(edge, 2),
                "latv": round(latv, 2), "vL": round(v_lead, 2), "aL": round(a_lead, 2), "v": round(v_ego, 2),
@@ -142,6 +148,15 @@ class AdjLaneShadow:
         recs.append({"t": round(t, 2), "ev": "cutin_nowarn", "id": lead_id, "from": prev[0], "d": round(lead[1], 1),
                      "vL": round(lead[2], 2), "v": round(v_ego, 2)})
     self.last_lead_id = lead_id
+
+    # sideradar-se live state for the planner
+    live_lc = None
+    if lc_state in ("pre", "start", "finish") and lc_dir in ("left", "right"):   # whole change: keep tracking it
+      near = [c for c in lanes[lc_dir] if c[0] <= LIVE_D_MAX]
+      if near:
+        c = min(near)
+        live_lc = (c[0], c[1])
+    self.live = {"cut": live_cut, "lc": live_lc}
 
     # lane change: the target lane's nearest car ahead
     if lc_state in ("pre", "start") and lc_dir in ("left", "right") and t - self.last_lc_t >= LC_PERIOD_S:

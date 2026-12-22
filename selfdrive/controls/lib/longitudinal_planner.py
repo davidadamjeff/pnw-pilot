@@ -229,6 +229,23 @@ class LongitudinalPlanner:
       rc_cap = None
     if rc_cap is not None:
       accel_clip[1] = min(accel_clip[1], rc_cap)
+    # sideradar-se: cars in the neighbour lanes (cut-in / lane-change target), toggle SideRadarSE (quick bar)
+    try:
+      if not hasattr(self, "_side_mem"):
+        self._side_mem = Params("/dev/shm/params")
+        self._side_on, self._side_tick = True, 0
+      self._side_tick += 1
+      if self._side_tick % 20 == 1:
+        self._side_on = self._xtra_params.get_bool("SideRadarSE")
+      self.side_cap = None
+      if self._side_on:
+        lo = sm['radarState'].leadOne
+        self.side_cap = self.veh.side_radar_cap(self._side_mem.get("SideRadar"), v_ego,
+                                                float(lo.dRel) if lo.status else None, time.monotonic())
+        if self.side_cap is not None:
+          accel_clip[1] = min(accel_clip[1], self.side_cap)
+    except Exception:
+      self.side_cap = None
 
     if reset_state:
       self.v_desired_filter.x = v_ego

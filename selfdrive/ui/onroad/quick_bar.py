@@ -34,7 +34,7 @@ ON = rl.Color(240, 240, 240, 245)
 OFF = rl.Color(170, 170, 170, 200)
 CAM_ON = rl.Color(230, 70, 60, 245)
 NOTE_BG = rl.Color(20, 20, 20, 230)
-KEYS = ("dark", "dashcam", "radar", "map", "vision")
+KEYS = ("dark", "dashcam", "radar", "side", "map", "vision")
 REFRESH_S = 1.0
 NOTE_S = 2.5
 
@@ -64,6 +64,7 @@ class QuickBar(Widget):
         "map": (not off) and self._p.get_bool("VtscMapCurves"),
         "vision": (not off) and not self._p.get_bool("DisableVtscVision"),
         "radar": self._p.get_bool("TeslaRadarSE"),
+        "side": self._p.get_bool("SideRadarSE"),
       }
     except Exception:
       pass
@@ -110,6 +111,10 @@ class QuickBar(Widget):
         self._p.put_bool("OpenpilotEnabledToggle", not to_dashcam)
         self._p.put_bool("OnroadCycleRequested", True)
         self._note = ("Dashcam – openpilot kör inte" if to_dashcam else "openpilot på igen", time.monotonic())
+      elif key == "side":                              # sideradar-se: no restart needed, planner reads it ~1 Hz
+        on = not self._st.get("side", True)
+        self._p.put_bool("SideRadarSE", on)
+        self._note = ("Sidoradar " + ("på" if on else "av"), time.monotonic())
       elif key == "map":
         on = not self._st["map"]
         self._p.put_bool("VtscMapCurves", on)
@@ -168,6 +173,20 @@ class QuickBar(Widget):
         rl.draw_line_ex(prev, p, 4, road)
       prev = p
 
+  def _side(self, c, on):
+    """sideradar-se: two lane lines with a car on each side; filled = on."""
+    col = ON if on else OFF
+    for dx in (-9, 9):
+      for k in range(3):
+        y0 = c.y - 24 + k * 18
+        rl.draw_line_ex(rl.Vector2(c.x + dx, y0), rl.Vector2(c.x + dx, y0 + 10), 3, col)
+    for dx in (-24, 24):
+      r = rl.Rectangle(c.x + dx - 8, c.y - 12 + (8 if dx > 0 else -4), 16, 24)
+      if on:
+        rl.draw_rectangle_rounded(r, 0.4, 6, col)
+      else:
+        rl.draw_rectangle_rounded_lines_ex(r, 0.4, 6, 3, col)
+
   def _eye(self, c, on):
     col = ON if on else OFF
     if on:
@@ -217,6 +236,8 @@ class QuickBar(Widget):
         self._camera(c, self._st["dashcam"])
       elif key == "radar":
         self._radar(c, self._st["radar"])
+      elif key == "side":
+        self._side(c, self._st.get("side", True))
       elif key == "map":
         self._map(c, self._st["map"])
       else:

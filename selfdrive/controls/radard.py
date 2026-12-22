@@ -405,6 +405,22 @@ class RadarD:
                                            vision_filter=self.vision_lead_filters[1])
     self._adjlane_shadow(sm, lead_tracks)
 
+  def _side_publish(self) -> None:
+    """sideradar-se: the live cut-in / lane-change target (adjlane) to the planner via the mem param SideRadar,
+    only while there is something (and once when it clears)."""
+    live = getattr(self._adj, "live", None) or {}
+    has = bool(live.get("cut") or live.get("lc"))
+    if not has and not getattr(self, "_side_had", False):
+      return
+    self._side_had = has
+    if not hasattr(self, "_side_mem"):
+      from openpilot.common.params import Params
+      self._side_mem = Params("/dev/shm/params")
+    import time as _t
+    self._side_mem.put_nonblocking("SideRadar", {"t": _t.monotonic(),
+                                                 "cut": [round(x, 2) for x in live["cut"]] if live.get("cut") else None,
+                                                 "lc": [round(x, 2) for x in live["lc"]] if live.get("lc") else None})
+
   def _uss_front(self, lead: dict) -> dict:
     """ussfront-se: radar -> front ultrasonic -> camera (see ussfront_se). Any error turns it off for the drive."""
     if getattr(self, "_ussf_off", False):
@@ -447,6 +463,7 @@ class RadarD:
                        (bool(L.status), float(L.dRel), float(L.vLead), int(L.radarTrackId)), lc_state, lc_dir)
       if self._adj_n % 40 == 0:
         self._adj.flush()
+      self._side_publish()
     except Exception:
       cloudlog.exception("adjlane shadow failed, off for this drive")
       self._adj_off = True

@@ -54,3 +54,20 @@ def test_static_objects_ignored_and_flush_writes(tmp_path):
   assert all(r.get("n", 0) == 0 for r in recs if r["ev"] == "lc")
   sh.flush()
   assert p.read_text().count("\n") == len(recs)
+
+
+def test_sideradar_live_state():
+  from openpilot.selfdrive.controls.lib.adjlane_shadow_se import AdjLaneShadow
+  import tempfile, os
+  s = AdjLaneShadow(path=os.path.join(tempfile.mkdtemp(), "a.jsonl"))
+  xs = [float(i) for i in range(0, 120, 10)]
+  lines = [(xs, [-5.4] * len(xs)), (xs, [-1.8] * len(xs)), (xs, [1.8] * len(xs)), (xs, [5.4] * len(xs))]
+  probs = [0.9] * 4
+  t = 0.0
+  for k in range(20):                                   # left-lane car at 30 m drifting right toward our line
+    t += 0.1
+    y_model = -3.6 + 0.06 * k                            # model y, + = right
+    s.update(t, 30.0, [(7, 30.0, -y_model, 26.0, 0.0)], lines, probs, (False, 0, 0, -1), "off", "none")
+  assert s.live["cut"] is not None and abs(s.live["cut"][0] - 30.0) < 0.1
+  s.update(t + 0.1, 30.0, [(9, 40.0, 3.6, 22.0, 0.0)], lines, probs, (False, 0, 0, -1), "start", "left")
+  assert s.live["lc"] == (40.0, 22.0)

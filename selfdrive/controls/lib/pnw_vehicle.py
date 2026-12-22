@@ -52,6 +52,11 @@ _TIGHT_DT_DEFAULT = 0.05             # planner tick (DT_MDL) when the caller doe
 # rather than as twitchy as Aggressive (jerk factor 0.5).
 _XTRA_T_FOLLOW = 1.5                 # flow-se (2026-12-22): the driver's own following gap in the A7 queue log
                                      # was ~3 m + 1.5..1.7 s at 30..100 km/h; 1.0 s left no room to coast.
+_SR_STALE_S = 0.5                    # sideradar-se: SideRadar older than this is ignored
+_SR_MIN_V = 8.0                      # m/s, same as the radard side log
+_SR_GAP_MIN = 3.0                    # m
+_SR_CUT_COAST = 0.15                 # m/s^2, at least this much lift-off for a car drifting in
+_SR_MAX_DECEL = 1.0                  # m/s^2, never more than this from the side radar (the MPC brakes if needed)
 _XTRA_STOP_SHIFT = 3.0               # m, flow-se: the MPC stops 6 - 3 = 3 m behind (driver: 1.5..4.7 m)
 
 # lcmerge-se: soft gap after a lane change. When the car changes lanes, the camera picks up the car
@@ -1181,6 +1186,35 @@ class PnwVehicle:
       xl += 0.5 * (vlt + vl2) * dt
       ve, vlt, t = ve2, vl2, t + dt
     return worst
+
+  @staticmethod
+  def side_radar_cap(info, v_ego: float, lead_d: float | None, now: float) -> float | None:
+    """sideradar-se: accel ceiling (m/s^2) from neighbour-lane radar cars, or None.
+    info: the SideRadar mem param {"t", "cut": [d, vL] | None, "lc": [d, vL] | None} written by radard.
+    cut: a car within 50 m drifting into our lane -> lift off early and roll (at least -0.15, at most -1.0), unless it
+    is clearly faster or the current lead is closer anyway. lc: during a lane change, a slower car ahead in the
+    target lane -> coast down toward its speed before we get there (at most -1.0). Hard braking stays the MPC's."""
+    try:
+      if not isinstance(info, dict) or now - float(info.get("t", -1e9)) > _SR_STALE_S or v_ego < _SR_MIN_V:
+        return None
+      caps = []
+      cut = info.get("cut")
+      if cut:
+        d, vl = float(cut[0]), float(cut[1])
+        if vl < v_ego + 1.0 and (lead_d is None or lead_d > d - 2.0):
+          room = d - (_SR_GAP_MIN + 1.0 * vl)
+          need = (v_ego - vl) ** 2 / (2.0 * max(room, 5.0)) if vl < v_ego else 0.0
+          caps.append(-min(max(need, _SR_CUT_COAST), _SR_MAX_DECEL))
+      lc = info.get("lc")
+      if lc:
+        d, vl = float(lc[0]), float(lc[1])
+        if vl < v_ego - 0.5:
+          room = d - (_SR_GAP_MIN + 1.5 * vl)
+          need = (v_ego - vl) ** 2 / (2.0 * max(room, 5.0))
+          caps.append(-min(need, _SR_MAX_DECEL) if need > 0.05 else 0.0)
+      return min(caps) if caps else None
+    except (TypeError, ValueError, IndexError):
+      return None
 
   @staticmethod
   def stop_shift(xtra: bool) -> float:

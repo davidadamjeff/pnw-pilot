@@ -737,3 +737,29 @@ def test_flow_highway_buffer_but_emergency_room():
 def test_flow_xtra_gap_and_stop_shift():
   assert pv._XTRA_T_FOLLOW == 1.5
   assert PnwVehicle.stop_shift(True) == 3.0 and PnwVehicle.stop_shift(False) == 0.0
+
+
+# --- sideradar-se -----------------------------------------------------------------------------------------------------
+def test_sideradar_cut_in_lifts_off_early():
+  f = PnwVehicle.side_radar_cap
+  now = 100.0
+  # 110 km/h, a 90 km/h car 30 m ahead drifting in, no lead: lift off, but never more than -1.0
+  c = f({"t": now, "cut": [30.0, 25.0], "lc": None}, 30.6, None, now)
+  assert c is not None and -1.0 <= c <= -0.15
+  # same speed: just roll (-0.15)
+  assert f({"t": now, "cut": [30.0, 30.6], "lc": None}, 30.6, None, now) == -0.15
+  # clearly faster car or the lead is closer anyway: nothing
+  assert f({"t": now, "cut": [30.0, 33.0], "lc": None}, 30.6, None, now) is None
+  assert f({"t": now, "cut": [30.0, 25.0], "lc": None}, 30.6, 15.0, now) is None
+  # stale / slow: nothing
+  assert f({"t": now - 1.0, "cut": [30.0, 25.0], "lc": None}, 30.6, None, now) is None
+  assert f({"t": now, "cut": [10.0, 3.0], "lc": None}, 5.0, None, now) is None
+
+
+def test_sideradar_lane_change_matches_the_target_lane():
+  f = PnwVehicle.side_radar_cap
+  now = 100.0
+  c = f({"t": now, "cut": None, "lc": [40.0, 22.0]}, 30.0, None, now)   # 108 -> 79 km/h lane, 40 m
+  assert c is not None and -1.0 <= c < -0.3
+  assert f({"t": now, "cut": None, "lc": [40.0, 33.0]}, 30.0, None, now) is None   # faster lane: free
+  assert f({"t": now, "cut": None, "lc": [60.0, 29.0]}, 30.0, None, now) == 0.0     # a bit slower, far: no gas
