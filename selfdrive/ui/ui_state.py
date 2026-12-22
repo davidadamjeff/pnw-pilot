@@ -14,7 +14,7 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.hardware import HARDWARE, PC
 
 BACKLIGHT_OFFROAD = 65 if HARDWARE.get_device_type() == "mici" else 50
-NIGHT_DIM_MIN = 8   # nightdim-se: % backlight floor in the dark with night mode on (default floor 30)
+NIGHT_DIM_MIN = 5   # nightdim-se: % backlight floor in the dark with night mode on (default floor 30); 8 % was too little (driver)
 
 
 class UIStatus(Enum):
