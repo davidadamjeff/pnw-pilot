@@ -20,6 +20,14 @@ import numpy as np
 
 LOG_PATH = "/data/pnw/adjlane.jsonl"
 LOG_MAX_BYTES = 5_000_000
+# lanetrace-se (driver 2026-12-22, SHADOW): 10 Hz sideways track of every car in our lane and of neighbour cars within
+# TRACE_EDGE_M of our lane, so it can be measured afterwards how early a lane change (into OR out of our lane) is
+# certain. Its own file; ~6 MB per hour of busy motorway, kept as the file + .1.
+TRACE_PATH = "/data/pnw/lanetrace.jsonl"
+TRACE_MAX_BYTES = 30_000_000
+TRACE_PERIOD_S = 0.1
+TRACE_EDGE_M = 2.0
+TRACE_D_MAX = 80.0
 MIN_MOVING_V = 4.0          # m/s, slower radar objects (guard rails, signs, parked cars) are ignored
 MAX_D = 120.0               # m
 LANE_W = 3.6                # m, neighbour lane width when an outer lane line is not seen
@@ -75,6 +83,9 @@ class AdjLaneShadow:
     self.last_lead_id = -1
     self.last_lc_t = -1e9
     self.out: list[dict] = []
+    self.trace_out: list[str] = []   # lanetrace-se: json lines
+    self.trace_t = -1e9
+    self.trace_path = TRACE_PATH if path == LOG_PATH else path + ".trace"
     self.lc_line = None         # lclock-se: model-frame y of the boundary line being crossed (at LC_LINE_D)
     self.lc_crossed = False
 
@@ -132,6 +143,7 @@ class AdjLaneShadow:
         self.lc_line = after if self.lc_crossed else before
     lead_id_now = int(lead[3]) if lead[0] else -1
     lead_geo = None
+    trace: list = []            # lanetrace-se
     for tid, d, y_rel, v_lead, a_lead in tracks:
       if not (0.0 < d <= MAX_D) or not math.isfinite(v_lead) or v_lead < MIN_MOVING_V:
         continue
@@ -142,6 +154,9 @@ class AdjLaneShadow:
       if tid == lead_id_now:
         lead_geo = (d, y, b)
       lane, edge = self.classify(y, b)
+      if d <= TRACE_D_MAX and (lane == "own" or (lane in ("left", "right") and edge <= TRACE_EDGE_M)):
+        # lanetrace-se: [id, d, past-left-line m, past-right-line m, vLead]; both signed, + = outside that line
+        trace.append([int(tid), round(d, 1), round(b[1] - y, 2), round(y - b[2], 2), round(v_lead, 1)])
       if lane is None:
         continue
       seen.add(tid)
@@ -240,9 +255,26 @@ class AdjLaneShadow:
       recs.append(r)
 
     self.out.extend(recs)
+    if trace and t - self.trace_t >= TRACE_PERIOD_S - 1e-3:   # lanetrace-se
+      self.trace_t = t
+      self.trace_out.append(json.dumps({"t": round(t, 2), "v": round(v_ego, 2), "lead": lead_id_now,
+                                        "lc": (lc_state + "-" + lc_dir) if lc_on else "", "c": trace},
+                                       separators=(",", ":")))
     return recs
 
   def flush(self) -> None:
+    if self.trace_out:                       # lanetrace-se
+      try:
+        try:
+          if os.path.getsize(self.trace_path) > TRACE_MAX_BYTES:
+            os.replace(self.trace_path, self.trace_path + ".1")
+        except OSError:
+          pass
+        with open(self.trace_path, "a") as f:
+          f.write("\n".join(self.trace_out) + "\n")
+      except OSError:
+        pass
+      self.trace_out = []
     if not self.out:
       return
     try:

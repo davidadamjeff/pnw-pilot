@@ -141,3 +141,25 @@ def test_lclock_left_is_the_same(tmp_path):
     seen.append((sh.lc_crossed, sh.live["lc"], sh.live["loff"]))
   assert seen[5][0] is False and seen[-1][0] is True
   assert all(lc is not None and abs(lc[0] - 40.0) < 0.1 and loff == 35.0 for _, lc, loff in seen)
+
+
+def test_lanetrace_lead_leaving_and_neighbour(tmp_path):
+  """lanetrace-se: 10 Hz trace of our lead moving out to the left and of a near neighbour; a far one is left out."""
+  import json
+  sh = AdjLaneShadow(str(tmp_path / "a.jsonl"))
+  def tracks(t):
+    y_lead = -0.8 * t                       # our lead drifts left (model y negative)
+    return [(3, 35.0, -y_lead, 27.0, 0.0),  # lead
+            (8, 50.0, -3.6, 29.0, 0.0),     # right neighbour, 1.8 m past our right line
+            (9, 50.0, 6.0, 29.0, 0.0)]      # 2 lanes left: not traced
+  _run(sh, 0.0, 3.0, tracks, lead_fn=lambda t: (True, 35.0, 27.0, 3))
+  sh.flush()
+  rows = [json.loads(l) for l in open(sh.trace_path)]
+  assert 25 <= len(rows) <= 32
+  first, last = rows[0], rows[-1]
+  ids0 = {c[0] for c in first["c"]}
+  assert ids0 == {3, 8} and first["lead"] == 3
+  lead_last = next(c for c in last["c"] if c[0] == 3)
+  assert lead_last[2] > 0.0                 # past our LEFT line by the end
+  right = next(c for c in first["c"] if c[0] == 8)
+  assert abs(right[3] - 1.8) < 0.05
