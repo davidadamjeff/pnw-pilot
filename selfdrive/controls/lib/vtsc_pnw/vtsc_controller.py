@@ -327,7 +327,7 @@ class VTSCController:
     try:
       mv, md, sharp, mv_raw, floored = most_binding_map_curve(
         self._map_targets, self._cur_lat, self._cur_lon, v_ego, horizon_m, self.tune['A_DECEL'],
-        C.APEX_FINISH_S, C.SHARP_CURVE_V, C.MAP_SPEED_SCALE, v_cruise_set, C.MAP_MIN_SLOWDOWN,
+        C.APEX_FINISH_S, C.SHARP_CURVE_V, self.tune.get('MAP_SCALE', C.MAP_SPEED_SCALE), v_cruise_set, C.MAP_MIN_SLOWDOWN,
         self._speed_limit if (self._is_freeway and self._speed_limit > 0.0) else 0.0)
     except Exception as e:
       # foldlog2pnw (Rule 2): this was a bare `except Exception: return`, so a failure silently switched map-curve

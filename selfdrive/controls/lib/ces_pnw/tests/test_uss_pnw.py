@@ -1,7 +1,7 @@
 """ussassist-se: ultrasonic decode, blind spot, lean-away target and the lean steering loop."""
 import math
 
-from openpilot.selfdrive.controls.lib.uss_pnw import (USS_FRONT, USS_REAR, UltrasonicSides, LeanAway, LeanSteer,
+from openpilot.selfdrive.controls.lib.uss_pnw import (USS_FRONT, USS_REAR, UltrasonicSides, LeanAway, LeanSteer, CurveBias,
                                                        blindspot, decode)
 
 DT = 0.01
@@ -160,3 +160,30 @@ def test_lean_steer_idle_and_bad_lines():
   for _ in range(300):
     b = ls.update(0.2, 30.0, None, None, False, DT)
   assert b == 0.0 and math.isfinite(b)
+
+
+def cb_run(n, **kw):
+  cb = CurveBias()
+  args = dict(active=True, v_ego=22.0, curv_ahead=2.0 / 22.0 ** 2, road_context="", right_room=5.0)
+  args.update(kw)
+  off = 0.0
+  for _ in range(n):
+    off = cb.update(args["active"], args["v_ego"], args["curv_ahead"], args["road_context"], args["right_room"], DT)
+  return off
+
+
+def test_curve_bias_right_on_two_way_roads():
+  assert abs(cb_run(300) - 0.20) < 1e-6                         # 2 m/s^2 curve -> 20 cm right
+  assert 0.14 < cb_run(100) < 0.16                              # at 15 cm/s
+  assert abs(cb_run(300, curv_ahead=-2.0 / 22.0 ** 2) - 0.20) < 1e-6   # left curves too
+  assert abs(cb_run(300, curv_ahead=1.4 / 22.0 ** 2) - 0.10) < 1e-6
+  assert cb_run(300, curv_ahead=0.5 / 22.0 ** 2) == 0.0
+
+
+def test_curve_bias_off_on_freeway_unknown_fast_blocked_or_inactive():
+  assert cb_run(300, road_context="freeway") == 0.0
+  assert cb_run(300, v_ego=30.0, curv_ahead=2.0 / 900) == 0.0   # unknown road at 108 km/h
+  assert cb_run(300, v_ego=30.0, curv_ahead=2.0 / 900, road_context="city") == 0.0
+  assert cb_run(300, road_context="unknown") > 0.19
+  assert cb_run(300, right_room=1.3) == 0.0
+  assert cb_run(300, active=False) == 0.0

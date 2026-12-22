@@ -190,3 +190,32 @@ class LeanSteer:
     step = self.JERK / v ** 2 * dt
     self.bias += float(np.clip(target - self.bias, -step, step))
     return self.bias
+
+
+class CurveBias:
+  """curvebias-se: on two-way roads keep a little right in curves, away from the centre line (oncoming
+  traffic): left curves are cut by oncoming cars, right curves pull the car out toward the line.
+  Offset (m, +right) grows with the curve's lateral accel just ahead; never on a freeway."""
+  LAT = [0.8, 2.0]           # m/s^2 lateral accel of the curve ahead
+  OFF = [0.0, 0.20]          # m to the right
+  RATE_IN = 0.15             # m/s
+  RATE_OUT = 0.05            # m/s
+  MIN_V = 8.0                # m/s
+  UNKNOWN_MAX_V = 25.0       # m/s: only below ~90 km/h (not motorway speeds)
+
+  def __init__(self) -> None:
+    self.offset = 0.0
+
+  def update(self, active: bool, v_ego: float, curv_ahead: float, road_context: str, right_room: float,
+             dt: float) -> float:
+    target = 0.0
+    # mapd's roadContext is unreliable (2026-12-21: Danish motorways mostly "unknown", "city" with no tile),
+    # so speed decides: below ~90 km/h, and never where mapd does say freeway.
+    two_way = road_context != "freeway" and v_ego < self.UNKNOWN_MAX_V
+    if active and two_way and v_ego >= self.MIN_V:
+      lat = v_ego * v_ego * abs(curv_ahead)
+      target = float(np.interp(lat, self.LAT, self.OFF))
+      target *= float(np.clip((right_room - ROOM_NONE) / (ROOM_FULL - ROOM_NONE), 0.0, 1.0))
+    rate = self.RATE_IN if target > self.offset else self.RATE_OUT
+    self.offset += float(np.clip(target - self.offset, -rate * dt, rate * dt))
+    return self.offset

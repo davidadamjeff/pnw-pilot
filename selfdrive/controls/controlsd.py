@@ -16,7 +16,7 @@ from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.coopsteer_pnw import CoopSteerShadow, telemetry_fields as coop_telemetry_fields
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, lat_accel_limit, MIN_SPEED
 from openpilot.selfdrive.controls.lib.pnw_vehicle import LaneChangeLateral  # lcsmooth-se
-from openpilot.selfdrive.controls.lib.uss_pnw import LeanAway, LeanSteer, CAR_HALF_WIDTH  # ussassist-se
+from openpilot.selfdrive.controls.lib.uss_pnw import LeanAway, LeanSteer, CurveBias, CAR_HALF_WIDTH  # ussassist-se, curvebias-se
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle
 from openpilot.selfdrive.controls.lib.lane_centering import LaneCenteringController
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
@@ -119,6 +119,8 @@ class Controls:
     self.lc_lateral = LaneChangeLateral()  # lcsmooth-se
     self.lean = LeanAway()                 # ussassist-se
     self.lean_steer = LeanSteer()
+    self.curve_bias = CurveBias()           # curvebias-se
+    self._road_context = ""
     self._uss_on = True
     self._uss_sides = None
     self._uss_frame = 0
@@ -273,11 +275,36 @@ class Controls:
           gaps[i] = abs(float(edges[i].y[0])) - CAR_HALF_WIDTH
     except (AttributeError, IndexError, TypeError, ValueError):
       pass
-    active = (self._uss_on and CC.latActive and not (CS.leftBlinker or CS.rightBlinker)
-              and model_v2.meta.laneChangeState == LaneChangeState.off)
+    lat_free = (CC.latActive and not (CS.leftBlinker or CS.rightBlinker)
+                and model_v2.meta.laneChangeState == LaneChangeState.off)
+    active = self._uss_on and lat_free
     off = self.lean.update(active, self._uss_sides, CS.vEgo, gaps[0], gaps[1], DT_CTRL)
-    if f % 50 == 0 and (abs(off) > 0.005 or (self._uss_sides and min(self._uss_sides[k] for k in ("lf", "rf", "lr")) < 2.0)):
-      cloudlog.event("ussassist", off=round(off, 3), v=round(CS.vEgo, 1),
+    # curvebias-se: keep a little right in curves on two-way roads (sharpest curvature in the next ~2 s).
+    if f % 100 == 0 and self._mem_params is not None:
+      try:
+        rc = self._mem_params.get("RoadContext")
+        self._road_context = rc.decode() if isinstance(rc, bytes) else (rc or "")
+      except Exception:
+        self._road_context = ""
+    try:
+      oz = model_v2.orientationRate.z
+      curv_ahead = max((abs(float(z)) for z in oz[:15]), default=0.0) / max(CS.vEgo, 1.0)
+    except Exception:
+      curv_ahead = 0.0
+    s = (self._uss_sides if self._uss_on else None) or {}
+    right_room = min(s.get("rf", 5.0), s.get("rr", 5.0))
+    cb = self.curve_bias.update(lat_free, CS.vEgo, curv_ahead, self._road_context, right_room, DT_CTRL)
+    off = off + cb
+    # keep >= 25 cm between the car and either lane line
+    try:
+      ll = model_v2.laneLines
+      width = float(ll[2].y[0]) - float(ll[1].y[0])
+      lim = max(0.0, 0.5 * width - CAR_HALF_WIDTH - 0.25)
+      off = max(-lim, min(lim, off))
+    except Exception:
+      off = max(-0.3, min(0.3, off))
+    if f % 50 == 0 and (abs(off) > 0.005 or abs(cb) > 0.005 or (self._uss_sides and min(self._uss_sides[k] for k in ("lf", "rf", "lr")) < 2.0)):
+      cloudlog.event("ussassist", off=round(off, 3), cb=round(cb, 3), rc=self._road_context, v=round(CS.vEgo, 1),
                      sides={k: round(v, 2) for k, v in (self._uss_sides or {}).items() if k != "t"},
                      edge=[None if g is None else round(g, 2) for g in gaps])
     return off

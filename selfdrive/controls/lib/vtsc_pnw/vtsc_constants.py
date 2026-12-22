@@ -183,7 +183,9 @@ DEFAULT_PROFILE = dict(A_LAT_TARGET=A_LAT_TARGET, A_DECEL=A_DECEL, A_DECEL_MAX=A
 GENTLE_PROFILE  = dict(A_LAT_TARGET=2.5, A_DECEL=1.0, A_DECEL_MAX=1.5, A_RELAX=0.6)  # A_LAT tracks DEFAULT (->2.5, 2026-07-01)
 # curvealways-se: the tune used when CES Mode is Off (curve slowdown on its own). A bit more margin than
 # Dirk's 2.5 (country roads, family car); gentle bleed-off, firm enough to make a sharp map curve.
-SE_PROFILE      = dict(A_LAT_TARGET=2.2, A_DECEL=1.0, A_DECEL_MAX=2.5, A_RELAX=1.0)
+# MAP_SCALE 1.1 (not 1.35-1.8): on German B-roads (B251, OSM checked 2026-12-22) the US scale let map curves
+# through at 4-6 m/s^2; 1.1 on mapd's 2.0 m/s^2 targets ~= 2.4 m/s^2, just above the camera's 2.2.
+SE_PROFILE      = dict(A_LAT_TARGET=2.2, A_DECEL=1.0, A_DECEL_MAX=2.5, A_RELAX=1.0, MAP_SCALE=1.1)
 
 # light-ces-gentle: which profile is used is USER-SELECTED via CESMode (1=Light->GENTLE,
 # 2=Standard->DEFAULT) in vtsc_controller.py, on ANY car — no car/fingerprint gating.
