@@ -69,6 +69,9 @@ def _fin(x, nd: int, default: float = 0.0) -> float:
   return round(v, nd) if math.isfinite(v) else default
 
 
+INCURVE_ON = True          # incurve-se: trim toward the camera curve speed while already in the curve
+INCURVE_LAT_MIN = 1.0      # m/s^2 measured sideways accel (v * model yaw rate) that proves we are in a curve
+INCURVE_A_DECEL = 0.8      # m/s^2 how fast the in-curve trim lowers the cap
 LAT_PROFILE_ON = True   # latprofile-se: camera + map curve speeds from the driver's speed-dependent lateral accel
 
 class VTSCController:
@@ -101,6 +104,8 @@ class VTSCController:
     # safe to call standalone; _finish() reads them on every tick including the disabled early-return.
     self._tele_map_raw = self._tele_map_eff = self._tele_map_d = 0.0
     self._tele_map_floored = False
+    self._yaw_lat = 0.0                          # incurve-se
+    self._tele_incurve = False
     self._tele_vis_k = self._tele_vis_d = self._tele_vis_v = 0.0
     self._tele_curve_win = "none"
     self._tele_rsn_map = self._tele_rsn_vis = -1.0
@@ -491,7 +496,7 @@ class VTSCController:
     rec = {"t": round(time.time(), 1), "v": round(v_ego, 2), "a": round(float(cs.aEgo), 2), "lat": round(lat, 2),
            "set": round(v_cruise, 2), "out": round(out, 2), "en": en, "gas": bool(cs.gasPressed),
            "brk": bool(cs.brakePressed), "steer": bool(cs.steeringPressed),
-           "blink": bool(getattr(self, "_blinker", False)), "win": self._tele_curve_win,
+           "blink": bool(getattr(self, "_blinker", False)), "win": self._tele_curve_win, "inc": bool(getattr(self, "_tele_incurve", False)),
            "cam": round(cam_v, 2), "cam_d": round(cam_d, 1),
            "a_cam": round(required_decel(v_ego, cam_v, cam_d), 2) if cam_wants else 0.0,
            "map": round(map_raw, 2), "map_eff": round(map_eff, 2), "map_d": round(map_d, 1),
@@ -607,6 +612,10 @@ class VTSCController:
         mapk_v = v_safe_profile(self._tele_mapk, self.tune['A_LAT_TARGET'] / LAT_PROFILE_REF)   # on-screen map line
       self._tele_mapk_v = float(mapk_v) if math.isfinite(mapk_v) else 0.0
 
+    try:                                                  # incurve-se: how hard the car is actually turning now
+      self._yaw_lat = v_ego * float(model.orientationRate.z[0])
+    except (AttributeError, IndexError, TypeError, ValueError):
+      self._yaw_lat = 0.0
     k_apex, d_apex, v_curve = model_curve_state(model, v_cruise, self.tune['A_LAT_TARGET'])
     if LAT_PROFILE_ON and k_apex > C.MIN_CURVATURE:   # latprofile-se: the driver's speed-dependent sideways accel
       v_curve = v_safe_profile(k_apex, self.tune['A_LAT_TARGET'] / LAT_PROFILE_REF)
@@ -768,6 +777,18 @@ class VTSCController:
         self._state = "idle"
         self._below = 0
 
+    # incurve-se (driver 2026-12-22 19:20, "VTSC blåser på i 100"): the camera mostly finds the apex only 0-30 m
+    # ahead, inside the HOLD window, so idle never armed BRAKE and the cap stayed at the set speed while the camera
+    # said 72-80 at 90 km/h and the car pulled 2.4-2.75 m/s^2 sideways. Inside a curve the car is ACTUALLY turning
+    # through (|v*yaw rate| >= INCURVE_LAT_MIN, so not a ramp on a straight) and still faster than the camera's curve
+    # speed: trim toward it from the current speed, gently (INCURVE_A_DECEL), never below V_MIN. Reduce-only.
+    self._tele_incurve = False
+    if (INCURVE_ON and has_curve and tta <= C.HOLD_TTA_S and 0.0 < v_curve < v_cruise
+        and v_ego > v_curve * (1.0 + C.RELEASE_SPEED_MARGIN) and abs(self._yaw_lat) >= INCURVE_LAT_MIN):
+      self._tele_incurve = True
+      start = min(self._applied, v_ego)
+      self._applied = max(min(start, max(v_curve, C.V_MIN)), start - INCURVE_A_DECEL * dt)
+      target = min(target, self._applied)
     # safety rate-limit (bounded decel down to A_DECEL_MAX, ease up at A_RELAX). HOLD target==applied -> no move.
     self._applied = apply_limits(self._applied, target, v_cruise, dt, self._a_decel_max, self.tune['A_RELAX'])
     capped = min(v_cruise, self._applied)
