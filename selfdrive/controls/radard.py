@@ -359,6 +359,33 @@ class RadarD:
       self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, lead_tracks, leads_v3[1], model_v_ego,
                                            self.lead_prob_filters[1].x, low_speed_override=False,
                                            vision_filter=self.vision_lead_filters[1])
+    self._adjlane_shadow(sm, lead_tracks)
+
+  def _adjlane_shadow(self, sm, lead_tracks) -> None:
+    """adjlane-se: shadow log of neighbour-lane radar objects (cut-in warning, lane-change target lane). File only,
+    10 Hz, never touches radarState. Any error turns it off for the rest of the drive."""
+    if getattr(self, "_adj_off", False) or not lead_tracks or self.v_ego < 8.0:
+      return
+    self._adj_n = getattr(self, "_adj_n", 0) + 1
+    if self._adj_n % 2:
+      return
+    try:
+      if not hasattr(self, "_adj"):
+        from openpilot.selfdrive.controls.lib.adjlane_shadow_se import AdjLaneShadow
+        self._adj = AdjLaneShadow()
+      md = sm['modelV2']
+      lines = [(list(ll.x), list(ll.y)) for ll in md.laneLines]
+      tracks = [(tid, tr.dRel, tr.yRel, tr.vLead, tr.aLeadK) for tid, tr in lead_tracks.items()]
+      L = self.radar_state.leadOne
+      lc_state = {1: "pre", 2: "start", 3: "finish"}.get(int(md.meta.laneChangeState), "off")
+      lc_dir = {1: "left", 2: "right"}.get(int(md.meta.laneChangeDirection), "none")
+      self._adj.update(self.current_time, self.v_ego, tracks, lines, list(md.laneLineProbs),
+                       (bool(L.status), float(L.dRel), float(L.vLead), int(L.radarTrackId)), lc_state, lc_dir)
+      if self._adj_n % 40 == 0:
+        self._adj.flush()
+    except Exception:
+      cloudlog.exception("adjlane shadow failed, off for this drive")
+      self._adj_off = True
 
   def publish(self, pm: messaging.PubMaster):
     assert self.radar_state is not None

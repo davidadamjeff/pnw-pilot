@@ -24,6 +24,7 @@ from openpilot.system.ui.widgets import Widget
 
 SIZE = 84
 GAP = 16
+CONFIRM_S = 3.0           # s, confirmtap-se: second tap window for radar / dashcam
 # quickbar2-se (driver 2026-12-22): the column started at 18 % of the height and the moon covered the lower part of
 # the MAX box. It now hangs under the MAX box, left-aligned with it (hud_renderer: box at x+46 metric, y+45, 204 high).
 COL_X = 46                # px from the content rect's left edge = the MAX box's left edge (metric)
@@ -88,6 +89,17 @@ class QuickBar(Widget):
         if sm["selfdriveState"].enabled or sm["carState"].cruiseState.enabled:
           self._note = ("Stäng av farthållaren först", time.monotonic())
           return
+        # confirmtap-se (2026-12-22: the radar was switched off by a stray tap after the icons moved): these two
+        # restart the drive, so they need a second tap on the same icon within CONFIRM_S.
+        now = time.monotonic()
+        armed_key, armed_t = getattr(self, "_armed", (None, 0.0))
+        if armed_key != key or now - armed_t > CONFIRM_S:
+          self._armed = (key, now)
+          what = ("Radar " + ("av" if self._st["radar"] else "på")) if key == "radar" else \
+                 ("openpilot på" if self._st["dashcam"] else "Dashcam")
+          self._note = (f"{what}? Tryck igen", now)
+          return
+        self._armed = (None, 0.0)
       if key == "radar":
         on = not self._st["radar"]
         self._p.put_bool("TeslaRadarSE", on)

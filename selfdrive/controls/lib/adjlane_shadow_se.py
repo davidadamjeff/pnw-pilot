@@ -1,0 +1,182 @@
+"""adjlane-se: SHADOW log of what the radar sees in the neighbour lanes (driver 2026-12-22). Changes nothing.
+
+The Bosch radar reports up to 32 objects with a lateral position; openpilot only uses the one the camera picked as
+the lead. This module sorts the moving radar objects into lanes with the model's lane lines and writes two kinds of
+records to /data/pnw/adjlane.jsonl, so the ideas can be judged on real drives before anything acts on them:
+
+  cut-in warning   a car in a neighbour lane drifting toward ours ("cutin"), and afterwards whether it became our
+                   lead ("cutin_hit", with how many seconds the warning came early) or not ("cutin_miss"). A car that
+                   became the lead from a neighbour lane without a warning is logged as "cutin_nowarn".
+  lane change      while the blinker / lane change is on ("lc"), the nearest car ahead in the target lane, its speed,
+                   and the accel that would match its speed at a 1 s gap ("a_match"), at 2 Hz.
+
+Frames: radar yRel is + left; the model's lane lines are + right, so the model-frame y of a track is -yRel.
+"""
+import json
+import math
+import os
+
+import numpy as np
+
+LOG_PATH = "/data/pnw/adjlane.jsonl"
+LOG_MAX_BYTES = 5_000_000
+MIN_MOVING_V = 4.0          # m/s, slower radar objects (guard rails, signs, parked cars) are ignored
+MAX_D = 120.0               # m
+LANE_W = 3.6                # m, neighbour lane width when an outer lane line is not seen
+LINE_PROB_MIN = 0.3
+CUTIN_D_MAX = 70.0          # m
+CUTIN_EDGE_M = 0.9          # m, a neighbour car this close to our lane line ...
+CUTIN_LATV = 0.35           # m/s ... and moving toward it this fast, or already over the line
+CUTIN_FOLLOW_S = 6.0        # s to wait for the warned car to become the lead
+CUTIN_COOLDOWN_S = 8.0      # s, one warning per car
+LATV_WINDOW_S = 1.0         # s of history for the lateral speed
+LC_PERIOD_S = 0.5
+GAP_T = 1.0                 # s, Xtra following time for a_match
+STOP_DISTANCE = 6.0
+
+
+def _interp_line(line, d):
+  x, y = line
+  if len(x) < 2:
+    return None
+  return float(np.interp(d, x, y))
+
+
+class AdjLaneShadow:
+  def __init__(self, path: str = LOG_PATH):
+    self.path = path
+    self.hist: dict[int, list[tuple[float, float]]] = {}   # track id -> [(t, edge distance)]
+    self.lane_of: dict[int, tuple[str, float]] = {}        # track id -> (lane, last t seen there)
+    self.warned: dict[int, dict] = {}                     # track id -> warning record (pending)
+    self.last_warn: dict[int, float] = {}
+    self.last_lead_id = -1
+    self.last_lc_t = -1e9
+    self.out: list[dict] = []
+
+  # ---- geometry --------------------------------------------------------------------------------------------
+  @staticmethod
+  def lane_bounds(lines, probs, d):
+    """(l0, l1, l2, l3) model-frame y of the 4 lane lines at distance d, outer ones filled in at LANE_W."""
+    if len(lines) < 4 or len(probs) < 4 or probs[1] < LINE_PROB_MIN or probs[2] < LINE_PROB_MIN:
+      return None
+    l1, l2 = _interp_line(lines[1], d), _interp_line(lines[2], d)
+    if l1 is None or l2 is None or not (1.5 < l2 - l1 < 6.0):
+      return None
+    l0 = _interp_line(lines[0], d) if probs[0] >= LINE_PROB_MIN else None
+    l3 = _interp_line(lines[3], d) if probs[3] >= LINE_PROB_MIN else None
+    if l0 is None or not (1.5 < l1 - l0 < 6.0):
+      l0 = l1 - LANE_W
+    if l3 is None or not (1.5 < l3 - l2 < 6.0):
+      l3 = l2 + LANE_W
+    return l0, l1, l2, l3
+
+  @staticmethod
+  def classify(y, b):
+    l0, l1, l2, l3 = b
+    if l1 <= y <= l2:
+      return "own", min(y - l1, l2 - y)
+    if l0 <= y < l1:
+      return "left", l1 - y          # distance to our lane's left line
+    if l2 < y <= l3:
+      return "right", y - l2
+    return None, 0.0
+
+  # ---- main --------------------------------------------------------------------------------------------------
+  def update(self, t: float, v_ego: float, tracks, lines, probs, lead, lc_state: str, lc_dir: str):
+    """tracks: iterable of (id, dRel, yRel, vLead, aLeadK). lines: 4 x (x[], y[]) model lane lines.
+    lead: (status, dRel, vLead, radarTrackId). lc_state/lc_dir: 'off'/'pre'/'start'/'finish', 'left'/'right'/'none'.
+    Returns the records produced this call (also queued in self.out)."""
+    recs = []
+    seen = set()
+    lanes: dict[str, list] = {"left": [], "right": [], "own": []}
+    for tid, d, y_rel, v_lead, a_lead in tracks:
+      if not (0.0 < d <= MAX_D) or not math.isfinite(v_lead) or v_lead < MIN_MOVING_V:
+        continue
+      b = self.lane_bounds(lines, probs, d)
+      if b is None:
+        continue
+      y = -y_rel
+      lane, edge = self.classify(y, b)
+      if lane is None:
+        continue
+      seen.add(tid)
+      lanes[lane].append((d, v_lead, a_lead, tid, edge))
+      prev = self.lane_of.get(tid)
+      if lane in ("left", "right"):
+        self.lane_of[tid] = (lane, t)
+      elif prev is not None and lane == "own" and t - prev[1] > 3.0:
+        self.lane_of.pop(tid, None)
+      h = self.hist.setdefault(tid, [])
+      h.append((t, edge if lane != "own" else -edge))
+      while h and t - h[0][0] > LATV_WINDOW_S:
+        h.pop(0)
+      # cut-in warning: neighbour car close to / over our line and moving toward it
+      if lane in ("left", "right") and d <= CUTIN_D_MAX and t - self.last_warn.get(tid, -1e9) > CUTIN_COOLDOWN_S:
+        latv = 0.0
+        if len(h) >= 3 and h[-1][0] - h[0][0] > 0.5:
+          latv = -(h[-1][1] - h[0][1]) / (h[-1][0] - h[0][0])      # + = moving toward our lane
+        if edge < CUTIN_EDGE_M and latv > CUTIN_LATV:
+          r = {"t": round(t, 2), "ev": "cutin", "id": tid, "side": lane, "d": round(d, 1), "edge": round(edge, 2),
+               "latv": round(latv, 2), "vL": round(v_lead, 2), "aL": round(a_lead, 2), "v": round(v_ego, 2),
+               "lead_d": round(lead[1], 1) if lead[0] else None, "lead_vL": round(lead[2], 2) if lead[0] else None}
+          self.warned[tid] = r
+          self.last_warn[tid] = t
+          recs.append(r)
+    for tid in list(self.hist):
+      if tid not in seen and (not self.hist[tid] or t - self.hist[tid][-1][0] > 2.0):
+        self.hist.pop(tid, None)
+
+    # did a warned car become the lead?
+    lead_id = int(lead[3]) if lead[0] else -1
+    for tid, w in list(self.warned.items()):
+      if lead_id == tid:
+        recs.append({"t": round(t, 2), "ev": "cutin_hit", "id": tid, "early_s": round(t - w["t"], 2),
+                     "d": round(lead[1], 1), "vL": round(lead[2], 2), "v": round(v_ego, 2)})
+        self.warned.pop(tid)
+      elif t - w["t"] > CUTIN_FOLLOW_S:
+        recs.append({"t": round(t, 2), "ev": "cutin_miss", "id": tid})
+        self.warned.pop(tid)
+    if lead_id >= 0 and lead_id != self.last_lead_id and lead_id not in self.warned:
+      prev = self.lane_of.get(lead_id)
+      if prev is not None and t - prev[1] < 3.0 and t - self.last_warn.get(lead_id, -1e9) > CUTIN_FOLLOW_S:
+        recs.append({"t": round(t, 2), "ev": "cutin_nowarn", "id": lead_id, "from": prev[0], "d": round(lead[1], 1),
+                     "vL": round(lead[2], 2), "v": round(v_ego, 2)})
+    self.last_lead_id = lead_id
+
+    # lane change: the target lane's nearest car ahead
+    if lc_state in ("pre", "start") and lc_dir in ("left", "right") and t - self.last_lc_t >= LC_PERIOD_S:
+      self.last_lc_t = t
+      cars = sorted(lanes[lc_dir])
+      r = {"t": round(t, 2), "ev": "lc", "dir": lc_dir, "state": lc_state, "v": round(v_ego, 2), "n": len(cars)}
+      if cars:
+        d, vl, al, tid, _ = cars[0]
+        room = d - (STOP_DISTANCE + GAP_T * vl)
+        if vl < v_ego:
+          a = -((v_ego - vl) ** 2) / (2.0 * max(room, 5.0))
+        else:
+          a = min(0.8, (vl - v_ego) / 3.0)
+        r.update({"id": tid, "d": round(d, 1), "vL": round(vl, 2), "aL": round(al, 2), "a_match": round(max(a, -3.0), 2),
+                  "speeds": [round(c[1], 1) for c in cars[:4]]})
+      own = sorted(lanes["own"])
+      if own:
+        r["own_d"], r["own_vL"] = round(own[0][0], 1), round(own[0][1], 2)
+      recs.append(r)
+
+    self.out.extend(recs)
+    return recs
+
+  def flush(self) -> None:
+    if not self.out:
+      return
+    try:
+      try:
+        if os.path.getsize(self.path) > LOG_MAX_BYTES:
+          os.replace(self.path, self.path + ".1")
+      except OSError:
+        pass
+      with open(self.path, "a") as f:
+        for r in self.out:
+          f.write(json.dumps(r) + "\n")
+    except OSError:
+      pass
+    self.out = []
