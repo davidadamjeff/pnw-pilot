@@ -121,8 +121,17 @@ def in_sweden_now():
   pos = last_position()
   if pos is not None:
     se = in_sweden(*pos)
-    if load_json(COUNTRY_FILE, {}).get("sweden") != se:
-      save_json(COUNTRY_FILE, {"sweden": se, "t": time.time()})
+    old = load_json(COUNTRY_FILE, {})
+    if old.get("sweden") != se or time.time() - float(old.get("seen", 0)) > 600:   # also "last seen", every 10 min
+      region = None
+      try:
+        from openpilot.system.mapd import coverage
+        code = coverage.region_for_gps(*pos)
+        region = coverage.region_full_name(code) or code
+      except Exception:
+        pass
+      save_json(COUNTRY_FILE, {"sweden": se, "region": region, "seen": time.time(),
+                               "t": old.get("t") if old.get("sweden") == se else time.time()})
     return se
   return load_json(COUNTRY_FILE, {}).get("sweden")
 
@@ -288,6 +297,10 @@ def main():
       continue
     ds = sm["deviceState"]
     ip = local_ip()
+    try:
+      in_sweden_now()          # keeps the last known country fresh for the status page, whatever the network
+    except Exception:
+      pass
     if not network_ok(ds.networkType, ds.networkMetered, ip, any_network(params)):
       up.base = None
       save_json(STATUS_FILE, {"state": "waiting for network", "t": time.time(), "uploaded_session": up.uploaded_session})

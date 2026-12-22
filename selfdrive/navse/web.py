@@ -408,8 +408,8 @@ async function wazeNow(b){if(!confirm("Hämta Waze nu? Det kostar ett av månade
 const ROAD={motorway:"motorväg",trunk:"motortrafikled",primary:"huvudväg",secondary:"landsväg",tertiary:"mindre väg",residential:"bostadsgata"};
 function draw(j){const p=j.position||{},w=j.waze||{},m=j.map||{},u=j.upload||{},s=j.software||{},d=j.device||{},a=j.ahead||{};let h="";
  h+=card("Plats",p.has_fix?kv("Land",p.sweden?"🇸🇪 Sverige":"Utomlands",p.sweden?"ok":"warn")+kv("Kartregion",esc(p.region))+
-  kv("Fart",p.speed_kmh+" km/h")+kv("Position",`<a href="https://maps.apple.com/?q=${p.lat},${p.lon}">${p.lat}, ${p.lon}</a>`):kv("GPS","ingen position än","warn")+(p.last_sweden!=null?kv("Senast kända land",(p.last_sweden?"🇸🇪 Sverige":"Utomlands")+
-   (p.last_ago_s!=null?` · ändrades ${ago(p.last_ago_s)}`:"")):""));
+  kv("Fart",p.speed_kmh+" km/h")+kv("Position",`<a href="https://maps.apple.com/?q=${p.lat},${p.lon}">${p.lat}, ${p.lon}</a>`):kv("GPS","ingen position än","warn")+(p.last_sweden!=null?kv("Senast kända land",(p.last_sweden?"🇸🇪 Sverige":esc(p.last_region||"Utomlands"))+
+   (p.last_ago_s!=null?` · ${ago(p.last_ago_s)}`:"")):kv("Senast kända land","okänt än (sparas från nästa GPS-fix)")));
  h+=card("Waze",kv("Uppslag denna månad",w.used==null?"?":`${w.used} / ${w.cap}`,w.used>=w.cap?"bad":"")+kv("Senaste hämtning",w.last_poll_ago_s==null?"ingen":ago(w.last_poll_ago_s)+
   (w.last_poll&&w.last_poll.police!=null?` · ${w.last_poll.police} polis, ${w.last_poll.other} övrigt`:"")+(w.last_poll&&w.last_poll.result&&w.last_poll.result!=="ok"?` · ${esc(w.last_poll.result)}`:""))+kv("Läge",esc(WZ(w.state)))+
   `<button onclick="wazeNow(this)" style="margin-top:8px;font-size:15px;padding:9px 14px;border:0;border-radius:9px;background:#2c3035;color:#eee">Hämta Waze nu (1 uppslag)</button>`);
