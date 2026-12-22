@@ -45,6 +45,7 @@ MARKERS = {
   "selfdrive/navse/route.py": ["class Route", "class Tracker", "def maneuver_target_speed"],
   "selfdrive/navse/web.py": ["def _authed", "store.web_token()", "/api/settings", "SETTINGS_PAGE", "STATUS_PAGE"],
   "selfdrive/navse/status_web.py": ["def collect"],
+  "selfdrive/selfdrived/events.py": ["nolcbanner-se"],
   "system/loggerd/deleter.py": ["def ha_pending_dirs", "strip_hd_video("],
   "selfdrive/ui/onroad/uss_indicator.py": ["class UssIndicator"],
   "selfdrive/navse/settings_web.py": ["def parse_toggles", "def set_setting", "HIDDEN"],
