@@ -279,3 +279,29 @@ class CalmFollow:
       out = 0.0
     self.active = abs(out - a_raw) > 0.01
     return out
+
+
+# rightcoast-se (driver 2026-12-22): moving RIGHT is usually into a slower lane, but openpilot kept accelerating
+# through the lane change toward the set speed. From the right blinker (preLaneChange) through the lane change and
+# RC_HOLD_S after it, positive accel is capped at RC_COAST_A (lift off, roll); after that the planner decides again
+# for the new lane. Braking is never limited, and the gas pedal ends it at once.
+RC_COAST_A = -0.1         # m/s^2, ceiling while coasting into the right lane
+RC_HOLD_S = 2.0           # s the coast lasts after the lane change has ended
+RC_MIN_V = 15.0           # m/s (54 km/h): not in town
+
+
+class RightLaneCoast:
+  def __init__(self) -> None:
+    self.hold = 0.0
+    self.active = False
+
+  def update(self, changing_right: bool, v_ego: float, gas_pressed: bool, dt: float) -> float | None:
+    """Accel ceiling (m/s^2) or None. changing_right: the right blinker/lane change is on (pre/start/finish)."""
+    if gas_pressed or not math.isfinite(_f(v_ego)) or _f(v_ego) < RC_MIN_V:
+      self.hold = 0.0
+    elif changing_right:
+      self.hold = RC_HOLD_S
+    else:
+      self.hold = max(self.hold - max(_f(dt), 0.0), 0.0)
+    self.active = self.hold > 0.0
+    return RC_COAST_A if self.active else None

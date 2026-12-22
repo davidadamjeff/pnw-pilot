@@ -19,7 +19,7 @@ from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCContro
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller import SpeedAdjustController  # speedadjust2pnw
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle  # standstillsoft2pnw
 from openpilot.selfdrive.controls.lib.leadloss_pnw import LeadLossHoldShadow  # leadloss2pnw (shadow)
-from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, overtake_floor, FarLeadFilter, CalmFollow  # lcguard-se, overtake-se, farlead-se, calmfollow-se
+from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, overtake_floor, FarLeadFilter, CalmFollow, RightLaneCoast  # lcguard-se, overtake-se, farlead-se, calmfollow-se, rightcoast-se
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params  # xtra-se
@@ -215,6 +215,20 @@ class LongitudinalPlanner:
                                          getattr(self, "_t_follow_used", 1.45))
     if chase_cap is not None:
       accel_clip[1] = min(accel_clip[1], chase_cap)
+    # rightcoast-se: right blinker / lane change to the right -> lift off and roll into the (usually slower) lane
+    if not hasattr(self, "right_coast"):
+      self.right_coast = RightLaneCoast()
+    rc_cap = None
+    try:
+      meta = sm['modelV2'].meta
+      changing_right = (meta.laneChangeDirection == log.LaneChangeDirection.right and
+                        meta.laneChangeState in (log.LaneChangeState.preLaneChange, log.LaneChangeState.laneChangeStarting,
+                                                 log.LaneChangeState.laneChangeFinishing))
+      rc_cap = self.right_coast.update(changing_right, v_ego, bool(sm['carState'].gasPressed), self.dt)
+    except Exception:
+      rc_cap = None
+    if rc_cap is not None:
+      accel_clip[1] = min(accel_clip[1], rc_cap)
 
     if reset_state:
       self.v_desired_filter.x = v_ego
@@ -376,6 +390,8 @@ class LongitudinalPlanner:
         self.calm_follow.a = None
     except Exception:
       self.calm_follow.a = None
+    if rc_cap is not None:                                       # rightcoast-se: calm-follow may not lift it again
+      self.output_a_target = min(self.output_a_target, accel_clip[1])
     self.prev_accel_clip = accel_clip
 
   def publish(self, sm, pm):
