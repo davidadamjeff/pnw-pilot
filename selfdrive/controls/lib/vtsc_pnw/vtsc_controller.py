@@ -48,6 +48,15 @@ RAMP_SKIP_V = 70.0 / 3.6
 RAMP_SKIP_MIN_EGO = 70.0 / 3.6     # only at motorway speed
 RAMP_CAM_CONFIRM_V = 80.0 / 3.6    # ... unless the camera itself sees a curve this tight
 RAMP_BLINKER_HOLD_S = 15.0         # a blinker this recent = we may be taking the ramp
+# camveto-se (driver 2026-12-22: "the map says there is a curve but it is not the road I am on" -- mapd matched a
+# neighbouring / crossing way). When the camera sees the road ahead straight well past a sharp map curve, the map
+# curve belongs to another road: ignore it. Not when climbing (a crest hides what is behind it), with a recent
+# blinker (we may be turning off) or at low speed.
+CAM_VETO_D = 120.0                 # m: the camera's path is reliable this far for a curve this sharp
+CAM_VETO_MIN_EGO = 50.0 / 3.6
+CAM_VETO_RATIO = 2.0               # camera curve speed at least this times the map's ...
+CAM_VETO_MARGIN = 40.0 / 3.6       # ... and at least this much faster
+CAM_VETO_MAX_PITCH = 0.02          # rad (~2 %): climbing toward a crest -> believe the map
 
 
 def _fin(x, nd: int, default: float = 0.0) -> float:
@@ -337,6 +346,15 @@ class VTSCController:
       return 0.0
     return RAMP_SKIP_V
 
+  def _cam_veto(self, mv, md, v_ego, v_curve) -> bool:
+    """camveto-se: True when the camera sees straight road well past a sharp map curve (another road's curve)."""
+    if v_ego < CAM_VETO_MIN_EGO or not (0.0 < md <= CAM_VETO_D) or mv <= 0.0 or getattr(self, "_blinker", False):
+      return False
+    pitch = getattr(self, "_tele_pitch", None)
+    if pitch is None or pitch > CAM_VETO_MAX_PITCH:
+      return False
+    return v_curve >= max(CAM_VETO_RATIO * mv, mv + CAM_VETO_MARGIN)
+
   def _fold_map_curve(self, k_apex, d_apex, v_curve, v_cruise_set, v_ego, horizon_m):
     """ces-i90-2pnw (MTSC) + sharpcurve2pnw: fold the upcoming MAP curve into the curve picture, using
     whichever of vision / map is MORE BINDING (needs the lower speed NOW via the decel envelope). Now
@@ -383,6 +401,9 @@ class VTSCController:
       return k_apex, d_apex, v_curve, False
     self._tele_map_raw, self._tele_map_eff, self._tele_map_d = mv_raw, mv, md
     self._tele_map_floored = bool(floored)
+    if self._cam_veto(mv, md, v_ego, v_curve):                     # camveto-se: the curve is on another road
+      self._tele_curve_win = "veto"
+      return k_apex, d_apex, v_curve, False
     # curvefloor2pnw: the minimum-slowdown floor is applied PER-POINT inside most_binding_map_curve,
     # before the decel envelope -- doing it here, after selection, was provably suppressed by ordinary
     # multi-point map data (a gentle near node clamps to the set speed, ties on envelope, wins on
