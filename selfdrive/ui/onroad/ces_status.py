@@ -263,6 +263,9 @@ class CesStatusRenderer(Widget):
       self._st = {}
       self._vtsc = {}
       self._cached_layout = None
+      self._card_layout = None
+      if not master_on and self._mem is not None:
+        self._cached_layout = self._curves_only_layout()   # curvealways-se: VTSC runs without CES
       if master_on and self._mem is None and grace_over:
         # master says CES should run but the mem-param store is unreachable: that IS a silence
         self._no_signal = True
@@ -360,6 +363,34 @@ class CesStatusRenderer(Widget):
                       for t, _, f, d in entries) + _PAD * 2
           box_h = line_h * len(entries) + _PAD * 2
           self._cached_layout = (entries, box_w, box_h, fs, line_h)
+
+  def _curves_only_layout(self):
+    """curvealways-se: with CES Off the curve slowdown still runs; show its own small box (camera / map curve
+    ahead, braking) instead of nothing. Hidden by HideCESDebug like the CES box."""
+    try:
+      if ui_state.params.get_bool("HideCESDebug"):
+        return None
+      vt = self._mem.get("VTSCStatus", return_default=True)
+    except Exception:
+      return None
+    if not isinstance(vt, dict) or not vt.get("enabled"):
+      return None
+    conv = self._conv
+    vc = _f(vt.get("vCruise"))
+    map_ok = not vt.get("mapErr") and vt.get("gpsAge") is not None and _i(vt.get("mapKN", 0)) > 0
+    entries = [("KURVOR", _C.WHITE, self.font_bold, [_C.GREEN if map_ok else _C.GREY])]
+    if vt.get("engaged"):
+      entries.append((f"bromsar till {round(_f(vt.get('cap')) * conv)}", _C.ORANGE, self.font_bold, None))
+    kv, kd = _f(vt.get("mapKV")), _f(vt.get("mapKD"))
+    if map_ok and vt.get("mapKAhead") and 0.0 < kv < vc and 0.0 < kd < 500.0:
+      entries.append((f"karta {round(kv * conv)} om {int(kd)} m", _C.WHITE, self.font, None))
+    sv, sd = _f(vt.get("visV")), _f(vt.get("visD"))
+    if 0.0 < sv < vc and sd >= 0.0:
+      entries.append((f"kamera {round(sv * conv)} om {int(sd)} m", _C.WHITE, self.font, None))
+    fs, line_h = _FS, _LINE_H
+    box_w = max(measure_text_cached(f, tx, fs).x + _dots_w(fs, len(d) if d else 0) for tx, _, f, d in entries) + _PAD * 2
+    box_h = line_h * len(entries) + _PAD * 2
+    return (entries, box_w, box_h, fs, line_h)
 
   def _alarm_layout(self):
     """stophold2pnw (C): the single red NO-SIGNAL line as a cached layout tuple."""

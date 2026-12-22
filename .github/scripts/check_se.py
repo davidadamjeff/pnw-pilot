@@ -53,6 +53,7 @@ MARKERS = {
   "selfdrive/controls/controlsd.py": ["self.lc_lateral.update(", "self.lean_steer.update(", "self._uss_lean(", "self.curve_bias.update(", "DisableCurveLanePos", "self._rgasse_step(", "min_v=1.0 if rg_out"],
   "selfdrive/car/card.py": ["self._uss_step(can_list, CS)"],
   "selfdrive/controls/lib/rgasse_pnw.py": ["class Rettungsgasse", "def suggest_side"],
+  "selfdrive/ui/onroad/ces_status.py": ["self._curves_only_layout()"],
   "selfdrive/ui/onroad/rgasse_card.py": ["class RettungsgasseCard", "RgChoice"],
   "selfdrive/controls/lib/lcguard_pnw.py": ["class LaneChangeLeadGuard", "def overtake_floor"],
   "selfdrive/controls/lib/uss_pnw.py": ["class UltrasonicSides", "class LeanAway", "class LeanSteer", "class CurveBias"],
