@@ -121,6 +121,16 @@ def is_us_state(code: str | None) -> bool:
   return bool(code) and code in _regions().get("states", {})
 
 
+def region_name_for_gps(lat: float | None, lon: float | None) -> str:
+  """regionname-se: full name of the region at (lat, lon) from the table that matched ("DE" in Germany was shown as
+  Delaware because region_full_name() looks in the US states table first for the 20 colliding codes)."""
+  code, is_state = _locate(lat, lon)
+  if not code:
+    return ""
+  table = _regions().get("states" if is_state else "nations", {})
+  return (table.get(code) or {}).get("full_name", code)
+
+
 def region_full_name(code: str | None) -> str:
   if not code:
     return ""

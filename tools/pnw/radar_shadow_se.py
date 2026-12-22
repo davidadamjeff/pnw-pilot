@@ -1,39 +1,68 @@
-"""radarse shadow: compute radard's radar+camera lead next to the live (camera-only) one; log, never control."""
-import json, os, sys, time
-sys.path.insert(0, "/data/pnw/shadow")
-import cereal.messaging as m
-from cereal import car
-from openpilot.selfdrive.pandad import can_capnp_to_list
+"""radarse offline shadow: replay recorded rlogs (radar CAN on bus 1, modelV2, carState) through the Tesla radar
+interface and radard, and compare the radar+camera lead with the camera-only lead that was published.
+
+Reads files only. Do NOT subscribe to live services while driving: a live SubMaster shadow on 2026-12-22 left
+radard without carState (msgq reader slots), so radarState was invalid for that drive.
+
+  nice -n 19 python3 tools/pnw/radar_shadow_se.py <segment dir> [...]   ->  jsonl on stdout (4 Hz)
+"""
+import json, os, sys, zstandard
+from cereal import log
+from opendbc.car import structs
 from opendbc.car.tesla.values import CAR
 from opendbc.car.tesla.radar_interface import RadarInterface
-from opendbc.car import structs
-import radard_new as RDM
+from openpilot.selfdrive.controls import radard as RDM
 
-os.nice(10)
-CP = structs.CarParams(); CP.carFingerprint = CAR.TESLA_MODEL_S_HW2; CP.radarUnavailable = False
-ri = RadarInterface(CP)
-can = m.sub_sock("can", timeout=100)
-sm = m.SubMaster(["modelV2", "carState", "liveTracks", "radarState", "selfdriveState", "carControl"])
-RD = RDM.RadarD(0.0)
-last = None; out = open("/data/pnw/shadow/radar_shadow.jsonl", "a"); nlog = 0; nmd = 0
-end = time.time() + float(sys.argv[1] if len(sys.argv) > 1 else 1800)
-while time.time() < end:
-  r = ri.update(can_capnp_to_list(m.drain_sock_raw(can, wait_for_one=True)))
-  if r is not None:
-    last = r
-  sm.update(0)
-  if not sm.updated["modelV2"] or last is None:
-    continue
-  RD.update(sm, last)
-  nmd += 1
-  if nmd % 5:
-    continue                                   # 4 Hz log
-  a, b = RD.radar_state.leadOne, sm["radarState"].leadOne
-  rec = {"t": round(time.time(), 2), "v": round(sm["carState"].vEgo, 2), "en": sm["selfdriveState"].enabled,
-         "acc": round(sm["carControl"].actuators.accel, 2), "vo": RD.vision_only,
-         "err": [k for k, v in last.errors.to_dict().items() if v], "np": len(last.points),
-         "r": [a.status, a.radar, round(a.dRel, 2), round(a.vLead, 2), round(a.aLeadK, 2)] if a.status else None,
-         "c": [b.status, round(b.dRel, 2), round(b.vLead, 2), round(b.aLeadK, 2)] if b.status else None}
-  out.write(json.dumps(rec) + "\n"); nlog += 1
-  if nlog % 40 == 0:
-    out.flush()
+USS_FRONT = 0x20E
+
+
+class FakeSM:
+  def __init__(self):
+    self.msgs, self.logMonoTime, self.recv_frame, self.seen = {}, {}, {}, {}
+
+  def put(self, w, msg, t):
+    self.msgs[w] = msg
+    self.logMonoTime[w] = t
+    self.recv_frame[w] = self.recv_frame.get(w, 0) + 1
+    self.seen[w] = True
+
+  def __getitem__(self, w):
+    return self.msgs[w]
+
+  def all_checks(self, *a, **k):
+    return True
+
+
+def run(seg):
+  CP = structs.CarParams(); CP.carFingerprint = CAR.TESLA_MODEL_S_HW2; CP.radarUnavailable = False
+  ri, rd, sm = RadarInterface(CP), RDM.RadarD(0.0), FakeSM()
+  last, uss, n = None, None, 0
+  data = zstandard.ZstdDecompressor().stream_reader(open(os.path.join(seg, "rlog.zst"), "rb")).read()
+  for e in log.Event.read_multiple_bytes(data, traversal_limit_in_words=2**62):
+    w = e.which()
+    if w == "can":
+      fr = [(c.address, bytes(c.dat), c.src) for c in e.can]
+      for a, dat, s in fr:
+        if s == 0 and a == USS_FRONT and len(dat) >= 6:
+          x = int.from_bytes(dat[:6], "little"); uss = [(x >> (9 * i)) & 511 for i in range(5)]
+      r = ri.update([(e.logMonoTime, fr)])
+      if r is not None:
+        last = r
+    elif w in ("carState", "modelV2"):
+      sm.put(w, getattr(e, w), e.logMonoTime)
+      if w == "modelV2" and last is not None and "carState" in sm.msgs:
+        rd.update(sm, last)
+    elif w == "radarState" and rd.radar_state is not None:
+      n += 1
+      if n % 5:
+        continue
+      a, b = rd.radar_state.leadOne, e.radarState.leadOne
+      print(json.dumps({"seg": os.path.basename(seg), "t": round(e.logMonoTime / 1e9, 2), "v": round(sm["carState"].vEgo, 2),
+                        "vo": rd.vision_only, "err": [k for k, v in last.errors.to_dict().items() if v], "uss": uss,
+                        "r": [a.status, a.radar, round(a.dRel, 2), round(a.vLead, 2), round(a.aLeadK, 2)] if a.status else None,
+                        "c": [b.status, round(b.dRel, 2), round(b.vLead, 2), round(b.aLeadK, 2)] if b.status else None}))
+
+
+if __name__ == "__main__":
+  for s in sys.argv[1:]:
+    run(s)

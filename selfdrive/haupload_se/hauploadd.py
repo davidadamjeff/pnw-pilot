@@ -126,8 +126,7 @@ def in_sweden_now():
       region = None
       try:
         from openpilot.system.mapd import coverage
-        code = coverage.region_for_gps(*pos)
-        region = coverage.region_full_name(code) or code
+        region = coverage.region_name_for_gps(*pos) or None  # regionname-se: DE = Germany, not Delaware
       except Exception:
         pass
       save_json(COUNTRY_FILE, {"sweden": se, "region": region, "seen": time.time(),

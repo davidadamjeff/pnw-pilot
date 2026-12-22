@@ -71,8 +71,7 @@ def position(p, mem):
     pass
   try:
     from openpilot.system.mapd import coverage
-    code = coverage.region_for_gps(lat, lon)
-    out["region"] = coverage.region_full_name(code) or code
+    out["region"] = coverage.region_name_for_gps(lat, lon) or None  # regionname-se
   except Exception:
     pass
   return out
