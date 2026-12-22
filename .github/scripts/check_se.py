@@ -57,7 +57,7 @@ MARKERS = {
   "selfdrive/controls/radard.py": ["self._adjlane_shadow(sm, lead_tracks)", "_V_PRE_TAU", "self.v_pre.update(v_lead)"],
   "selfdrive/controls/controlsd.py": ["self.lc_lateral.update(", "self.lean_steer.update(", "self._uss_lean(", "self.curve_bias.update(", "DisableCurveLanePos", "self._rgasse_step(", "min_v=1.0 if rg_out"],
   "selfdrive/car/card.py": ["self._uss_step(can_list, CS)"],
-  "selfdrive/controls/lib/rgasse_pnw.py": ["class Rettungsgasse", "def suggest_side"],
+  "selfdrive/controls/lib/rgasse_pnw.py": ["POS_OFFSET", "class Rettungsgasse", "def suggest_side"],
   "selfdrive/ui/onroad/ces_status.py": ["self._curves_only_layout()", "compactinfo-se"],
   "selfdrive/ui/soundd.py": ["def soft_chime", "SoftChimes"],
   "selfdrive/ui/onroad/quick_bar.py": ["CONFIRM_S", "COL_TOP", "class QuickBar", "OnroadCycleRequested", "VtscMapCurves", "DisableVtscVision", "TeslaRadarSE"],

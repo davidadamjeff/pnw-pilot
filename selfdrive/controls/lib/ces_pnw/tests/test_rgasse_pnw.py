@@ -1,4 +1,6 @@
-from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, suggest_side, step, AUTO_S, OFFSET_M
+from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, suggest_side, step, AUTO_S, POS_OFFSET, POS_DEFAULT
+
+OFFSET_M = POS_OFFSET[POS_DEFAULT]   # rgfixed-se
 
 DT = 0.01
 
@@ -61,32 +63,22 @@ def test_single_lane_and_moving_traffic_do_nothing():
   assert rg.state == "idle"
 
 
-def test_glides_back_when_the_queue_dissolves_and_respects_the_lane_limit():
+def test_glides_back_when_the_queue_dissolves():
   rg = Rettungsgasse()
   t, _ = drive(rg, 11.0, 0.0)
   t, off = drive(rg, 20.0, t, limit=0.35)
-  assert abs(off - 0.35) < 1e-6
+  assert abs(off - OFFSET_M) < 1e-6                   # rgfixed-se: a fixed offset, the seen line does not move it
   t, off = drive(rg, 2.0, t, v=12.0, lead=None, limit=0.35)
   assert rg.state == "active"
   t, off = drive(rg, 1.5, t, v=12.0, lead=None, limit=0.35)
   assert rg.state == "idle"
-  t, off = drive(rg, 5.0, t, v=12.0, lead=None)
+  t, off = drive(rg, 12.0, t, v=12.0, lead=None)
   assert off == 0.0
 
 
 def test_driver_steps_and_limits():
   assert step(0.6, True) == 0.7 and step(0.6, False) == 0.5
   assert step(1.0, True) == 1.0 and step(0.3, False) == 0.3
-  rg = Rettungsgasse()
-  rg.want = 0.9
-  t, _ = drive(rg, 11.0, 0.0)
-  t, off = drive(rg, 20.0, t)
-  assert abs(off - 0.9) < 1e-6                       # the saved step
-  t, off = drive(rg, 20.0, t, limit=0.7)
-  assert abs(off - 0.7) < 1e-6                       # never more than the lane allows (line + 15 cm)
-  rg.want = 0.4
-  t, off = drive(rg, 10.0, t)
-  assert abs(off - 0.4) < 1e-6
 
 
 def test_stops_moving_out_near_an_object_on_that_side():
@@ -109,15 +101,15 @@ def _active(rg, side="L"):
   return t
 
 
-def test_rgpos_targets_follow_the_line():
+def test_rgpos_fixed_offsets():
   from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse
-  for pos, expect in ((0, 0.5 * 3.5 - 0.98 - 0.05), (1, 0.5 * 3.5 - 0.98 + 0.15), (2, 0.5 * 3.5 - 0.98 + 0.32)):
+  for pos, expect in ((0, 0.70), (1, 0.90), (2, 1.10)):
     rg = Rettungsgasse()
     rg.pos = pos
     t = _active(rg, "L")
     for _ in range(300):
       t += 0.1
-      off = rg.update(True, 0.0, None, 1.0, 3.0, None, t, 0.1, lane_width=3.5)
+      off = rg.update(True, 0.0, None, 1.0, 3.0, None, t, 0.1, lane_width=3.0 + 0.002 * (t % 300))   # width ignored
     assert abs(off + expect) < 1e-6
 
 

@@ -41,8 +41,9 @@ SELECTS = {
   "RainMode": ("Regn", "Extra långsamt i kurvor när det regnar. Ställ tillbaka när vägen är torr.", ["Inget", "Lätt", "Kraftigt"]),
   "DmMode": ("Förarövervakning", "Hur länge du får titta bort innan den varnar. Stängs aldrig av helt.",
              ["Vanlig", "Motorväg", "Avslappnad"]),
-  "RgPos": ("Rettungsgasse-placering", "Var hjulen på gassesidan hamnar mot linjen i kö. Samma som knapparna på skärmen.",
-            ["Innanför", "På linjen", "Över"]),
+  "RgPos": ("Rettungsgasse: hur långt åt sidan", "Hur långt bilen flyttar sig från filens mitt i kö. I en 3,5 m fil: 70 cm = "
+            "hjulen precis innanför linjen, 90 cm = hjulen på linjen, 110 cm = hjulen strax över. Samma som knapparna på skärmen.",
+            ["70 cm", "90 cm", "110 cm"]),
 }
 
 # Swedish texts for the phone page: (title, description). A key missing here falls back to the screen's English text.
@@ -136,9 +137,9 @@ SV_OPTS = {
   "DmMode": ["Vanlig förarövervakning överallt",
              "Lite mer tid på motorväg (30 s blick, 60 s telefon), annars vanlig",
              "Mest tid överallt (bara om aktiverat i inställningsfilen)"],
-  "RgPos": ["Hjulen precis innanför linjen (bilen stannar i sitt körfält)",
-            "Hjulen på linjen",
-            "Hjulen precis över linjen (mest plats i gassen)"],
+  "RgPos": ["70 cm från filens mitt: hjulen precis innanför linjen",
+            "90 cm: hjulen på linjen",
+            "110 cm: hjulen strax över linjen (mest plats i gassen)"],
 }
 
 

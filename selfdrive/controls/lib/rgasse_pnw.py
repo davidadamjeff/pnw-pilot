@@ -28,7 +28,11 @@ NO_LANE = 1.5               # m: less than this = no lane on that side
 # how far the BODY edge ends up outside the line (Model S: body half 0.98 m, tyre centre ~0.83 m, tyre ~0.25 m wide).
 #   0 = "Innanför": wheels just inside the line   1 = "På linjen": wheels on the line   2 = "Över": wheels just over it
 POS_BODY_OUT = (-0.05, 0.15, 0.32)
-POS_NAMES = ("Innanför", "På linjen", "Över")
+# rgfixed-se (driver 2026-12-22): the three positions are FIXED offsets from the lane centre, as a lane offset, not a
+# target re-computed from the seen lane lines every tick (which made the car chase the line). Values = the formula
+# above for a 3.5 m German lane: 0.5*3.5 - 0.98 + POS_BODY_OUT.
+POS_OFFSET = (0.70, 0.90, 1.10)
+POS_NAMES = ("70 cm", "90 cm", "110 cm")   # rgfixed-se: how far the car moves sideways
 POS_DEFAULT = 1
 CAR_HALF_WIDTH = 0.98       # m, Model S body
 MAX_OFFSET = 1.3            # m, never further than this from the lane centre
@@ -97,14 +101,11 @@ class Rettungsgasse:
     target = 0.0
     self.limit = max(0.0, float(line_limit))
     if self.state == "active" and self.side is not None:
-      if lane_width is not None:
-        # rgpos-se: from the line, not a fixed distance (the old +/- steps)
-        p = self.pos if self.pos in (0, 1, 2) else POS_DEFAULT
-        self.want = float(np.clip(0.5 * float(lane_width) - CAR_HALF_WIDTH + POS_BODY_OUT[p], 0.0, MAX_OFFSET))
-        self.limit = self.want
-        m = self.want
-      else:
-        m = float(np.clip(self.want, 0.0, self.limit))
+      # rgfixed-se: a fixed lane offset per position; lane lines / width no longer move the target
+      p = self.pos if self.pos in (0, 1, 2) else POS_DEFAULT
+      self.want = float(np.clip(POS_OFFSET[p], 0.0, MAX_OFFSET))
+      self.limit = self.want
+      m = self.want
       target = -m if self.side == "L" else m
       # ultrasonics: stop moving out once something on that side is within SIDE_MIN (hold, never pull further)
       d = side_dist[0] if self.side == "L" else side_dist[1]
