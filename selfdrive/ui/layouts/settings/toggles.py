@@ -202,6 +202,11 @@ DESCRIPTIONS = {
   "DisableCurveLanePos": tr_noop(
     "Turn OFF the lane position in sharper curves below 105 km/h: up to 20 cm right in left curves (away from the centre line), up to 15 cm left in right curves (back from the edge the car otherwise cuts toward)."
   ),
+  "RettungsgasseSE": tr_noop(
+    "In a standing queue on a road with several lanes, show Rettungsgasse buttons (left / right / off). " +
+    "It suggests the side by the German rule (leftmost lane left, all others right) and applies it after 6 s " +
+    "if you do not tap. The car then moves up to 60 cm to that side inside its lane and glides back above 40 km/h."
+  ),
   "UltrasonicAssist": tr_noop(
     "Uses the car's parking sensors at speed: moves a little away in the lane from cars and barriers close alongside, " +
     "and holds a lane change while something is beside you on that side. Off = neither."
@@ -426,6 +431,12 @@ class TogglesLayout(Widget):
       "HaUploadSE": (
         lambda: tr("Upload Logs to Home Assistant"),
         DESCRIPTIONS["HaUploadSE"],
+        "speed_limit.png",
+        False,
+      ),
+      "RettungsgasseSE": (
+        lambda: tr("Rettungsgasse in Queues"),
+        DESCRIPTIONS["RettungsgasseSE"],
         "speed_limit.png",
         False,
       ),

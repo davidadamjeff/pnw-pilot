@@ -72,15 +72,16 @@ def run(la, n, s, v=30.0, lg=None, rg=None, active=True):
 
 def test_car_close_left_moves_right():
   la = LeanAway()
-  off = run(la, 100, sides(lf=1.0))
-  assert 0.13 < off < 0.17                     # 15 cm/s band at 1.0 m
+  assert run(la, 39, sides(lf=1.0)) == 0.0     # must be there 0.4 s first
+  off = run(la, 61, sides(lf=1.0))
+  assert 0.04 < off < 0.06                     # 8 cm/s band at 1.0 m
   off = run(la, 300, sides(lf=1.0))
-  assert abs(off - 0.22) < 1e-3
+  assert abs(off - 0.15) < 1e-3
 
 
 def test_car_close_right_moves_left():
   la = LeanAway()
-  assert run(la, 500, sides(rf=0.8)) < -0.29
+  assert run(la, 500, sides(rf=0.8)) < -0.24
 
 
 def test_rear_right_never_pushes():
@@ -88,10 +89,12 @@ def test_rear_right_never_pushes():
   assert run(la, 300, sides(rr=0.8)) == 0.0
 
 
-def test_far_car_tiny_and_slow():
+def test_far_or_brief_car_ignored():
   la = LeanAway()
-  off = run(la, 100, sides(lf=1.8))
-  assert 0.0 < off <= 0.04 + 1e-6
+  assert run(la, 300, sides(lf=1.6)) == 0.0     # v2: nothing beyond 1.4 m
+  la = LeanAway()
+  run(la, 30, sides(lf=1.0))                     # 0.3 s pass-by
+  assert run(la, 100, sides()) == 0.0
 
 
 def test_barrier_matched_to_road_edge_is_gentle():
@@ -111,10 +114,10 @@ def test_both_sides_cancel_and_no_room():
 def test_hold_then_slow_return():
   la = LeanAway()
   run(la, 500, sides(lf=1.0))
-  off = run(la, 190, sides())
-  assert abs(off - 0.22) < 2e-3                # held for 2 s
+  off = run(la, 290, sides())
+  assert abs(off - 0.15) < 2e-3                # held for 3 s
   off = run(la, 300, sides())
-  assert 0.10 < off < 0.14                     # back at 3 cm/s
+  assert 0.05 < off < 0.08                     # back at 3 cm/s
 
 
 def test_inactive_and_slow_release():
@@ -126,11 +129,8 @@ def test_inactive_and_slow_release():
 
 
 def test_closing_fast_uses_quicker_rate():
-  la, lb = LeanAway(), LeanAway()
-  for k in range(60):
-    run(la, 1, sides(lf=1.5))
-    run(lb, 1, sides(lf=1.8 - 0.5 * k * DT))  # closing at 0.5 m/s, ends at 1.5 m
-  assert run(lb, 30, sides(lf=1.5)) > run(la, 30, sides(lf=1.5))
+  from openpilot.selfdrive.controls.lib.uss_pnw import _rate_for
+  assert _rate_for(1.0, 0.5) > _rate_for(1.0, 0.0)
 
 
 def test_lean_steer_reaches_offset_against_model_pull():

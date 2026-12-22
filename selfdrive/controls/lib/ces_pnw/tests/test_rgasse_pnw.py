@@ -1,0 +1,74 @@
+from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, suggest_side, AUTO_S, OFFSET_M
+
+DT = 0.01
+
+
+def drive(rg, seconds, t0, v=2.0, lead=8.0, left=4.0, right=4.0, choice=None, enabled=True, limit=OFFSET_M):
+  t, off = t0, 0.0
+  for _ in range(int(seconds / DT)):
+    t += DT
+    off = rg.update(enabled, v, lead, left, right, choice, t, DT, limit)
+  return t, off
+
+
+def test_suggestion_follows_the_german_rule():
+  assert suggest_side(4.0, 0.3) == ("R", True)      # lane to the left -> right
+  assert suggest_side(4.0, 4.0) == ("R", True)      # middle lane -> right
+  assert suggest_side(0.4, 4.0) == ("L", True)      # leftmost -> left
+  assert suggest_side(0.4, 0.4) == (None, False)    # single lane -> nothing
+  assert suggest_side(None, None) == (None, None)   # unknown -> ask, no auto
+
+
+def test_queue_suggests_then_applies_by_itself():
+  rg = Rettungsgasse()
+  t, off = drive(rg, 9.0, 0.0)
+  assert rg.state == "idle" and off == 0.0
+  t, off = drive(rg, 2.0, t)
+  assert rg.state == "suggest" and rg.sug == "R"
+  t, off = drive(rg, AUTO_S, t)
+  assert rg.state == "active" and rg.side == "R"
+  t, off = drive(rg, 10.0, t)
+  assert abs(off - OFFSET_M) < 1e-6
+
+
+def test_tap_overrides_and_cancels():
+  rg = Rettungsgasse()
+  t, _ = drive(rg, 11.0, 0.0)
+  t, off = drive(rg, 10.0, t, choice={"side": "L", "t": t})
+  assert rg.side == "L" and abs(off + OFFSET_M) < 1e-6
+  t, off = drive(rg, 10.0, t, choice={"side": "X", "t": t})
+  assert rg.state == "off" and off == 0.0
+
+
+def test_old_tap_from_an_earlier_queue_is_ignored():
+  rg = Rettungsgasse()
+  t, _ = drive(rg, 11.0, 0.0, choice={"side": "L", "t": -5.0})
+  assert rg.state == "suggest"
+
+
+def test_unknown_lane_waits_for_a_tap():
+  rg = Rettungsgasse()
+  t, off = drive(rg, 30.0, 0.0, left=None, right=None)
+  assert rg.state == "suggest" and rg.sug is None and off == 0.0
+
+
+def test_single_lane_and_moving_traffic_do_nothing():
+  rg = Rettungsgasse()
+  drive(rg, 30.0, 0.0, left=0.3, right=0.3)
+  assert rg.state == "idle"
+  rg = Rettungsgasse()
+  drive(rg, 30.0, 0.0, v=6.0, lead=None)            # slow but nobody ahead and moving
+  assert rg.state == "idle"
+
+
+def test_glides_back_when_the_queue_dissolves_and_respects_the_lane_limit():
+  rg = Rettungsgasse()
+  t, _ = drive(rg, 11.0, 0.0)
+  t, off = drive(rg, 20.0, t, limit=0.35)
+  assert abs(off - 0.35) < 1e-6
+  t, off = drive(rg, 2.0, t, v=12.0, lead=None, limit=0.35)
+  assert rg.state == "active"
+  t, off = drive(rg, 1.5, t, v=12.0, lead=None, limit=0.35)
+  assert rg.state == "idle"
+  t, off = drive(rg, 5.0, t, v=12.0, lead=None)
+  assert off == 0.0

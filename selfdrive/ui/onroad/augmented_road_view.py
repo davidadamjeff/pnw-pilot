@@ -13,6 +13,7 @@ from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.selfdrive.ui.onroad.speed_limit import SpeedLimitRenderer  # mapd2xnor
 from openpilot.selfdrive.ui.onroad.ces_status import CesStatusRenderer  # ces2xnor
 from openpilot.selfdrive.ui.onroad.location_services_status import LocationServicesStatusRenderer  # location2pnw
+from openpilot.selfdrive.ui.onroad.rgasse_card import RettungsgasseCard  # rgasse-se
 from openpilot.selfdrive.ui.onroad.nav_se_card import NavSECard  # navse
 from openpilot.selfdrive.ui.onroad.everdrive_status import EverDriveStatusRenderer  # everdrive2pnw
 from openpilot.selfdrive.ui.onroad.confidence_ball import ConfidenceBallRenderer  # ball2pnw
@@ -58,6 +59,7 @@ class AugmentedRoadView(CameraView):
     self.ces_status_renderer = CesStatusRenderer()  # ces2xnor
     self.location_services_renderer = LocationServicesStatusRenderer()  # location2pnw (lower-left)
     self.nav_se_card = NavSECard()  # navse (top-left, under set speed)
+    self.rgasse_card = RettungsgasseCard()  # rgasse-se (bottom centre, in a queue)
     self.everdrive_status_renderer = EverDriveStatusRenderer()  # everdrive2pnw (lower-right, below CES)
     self.confidence_ball_renderer = ConfidenceBallRenderer()  # ball2pnw (right edge, behind CES overlay)
 
@@ -110,6 +112,7 @@ class AugmentedRoadView(CameraView):
     self.ces_status_renderer.render(self._content_rect)  # ces2xnor
     self.everdrive_status_renderer.render(self._content_rect)  # everdrive2pnw (lower-right, below CES)
     self.location_services_renderer.render(self._content_rect)  # location2pnw (lower-left)
+    self.rgasse_card.render(self._content_rect)  # rgasse-se (under the alerts: an openpilot alert covers it)
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
 
@@ -129,6 +132,8 @@ class AugmentedRoadView(CameraView):
 
   def _handle_mouse_press(self, mouse_pos):
     if self.nav_se_card.handle_tap(mouse_pos):  # navcancel-se: the cancel button next to the nav card
+      return
+    if self.rgasse_card.handle_tap(mouse_pos):  # rgasse-se: left / right / off
       return
     if not self._hud_renderer.user_interacting() and self._click_callback is not None:
       self._click_callback()

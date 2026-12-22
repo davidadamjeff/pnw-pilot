@@ -17,6 +17,7 @@ from openpilot.selfdrive.controls.lib.coopsteer_pnw import CoopSteerShadow, tele
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, lat_accel_limit, MIN_SPEED
 from openpilot.selfdrive.controls.lib.pnw_vehicle import LaneChangeLateral  # lcsmooth-se
 from openpilot.selfdrive.controls.lib.uss_pnw import LeanAway, LeanSteer, CurveBias, CAR_HALF_WIDTH  # ussassist-se, curvebias-se
+from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, LINE_MARGIN as RG_LINE_MARGIN  # rgasse-se
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle
 from openpilot.selfdrive.controls.lib.lane_centering import LaneCenteringController
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
@@ -120,6 +121,9 @@ class Controls:
     self.lean = LeanAway()                 # ussassist-se
     self.lean_steer = LeanSteer()
     self.curve_bias = CurveBias()           # curvebias-se
+    self.rgasse = Rettungsgasse()           # rgasse-se
+    self._rg_on = True
+    self._rg_choice = None
     self._road_context = ""
     self._uss_on = True
     self._cb_on = True
@@ -266,6 +270,10 @@ class Controls:
     if f % 100 == 0:
       self._uss_on = self.params.get_bool("UltrasonicAssist")
       self._cb_on = not self.params.get_bool("DisableCurveLanePos")
+      try:
+        self._rg_on = self.params.get_bool("RettungsgasseSE")
+      except Exception:
+        self._rg_on = False
     if f % 5 == 0 and self._mem_params is not None:
       s = self._mem_params.get("UltrasonicSides")
       self._uss_sides = s if isinstance(s, dict) and time.monotonic() - float(s.get("t", 0.0)) < 0.5 else None
@@ -298,6 +306,7 @@ class Controls:
     cb = self.curve_bias.update(lat_free and self._cb_on, CS.vEgo, curv_ahead, self._road_context, right_room, DT_CTRL)
     off = off + cb
     # keep >= 25 cm between the car and either lane line
+    width = None
     try:
       ll = model_v2.laneLines
       width = float(ll[2].y[0]) - float(ll[1].y[0])
@@ -305,11 +314,53 @@ class Controls:
       off = max(-lim, min(lim, off))
     except Exception:
       off = max(-0.3, min(0.3, off))
+    # rgasse-se: emergency corridor in a standing queue. It replaces the other leans while it is out.
+    rg = self._rgasse_step(CS, model_v2, lat_free, width, f)
+    if abs(rg) > 0.005:
+      off = rg
     if f % 50 == 0 and (abs(off) > 0.005 or abs(cb) > 0.005 or (self._uss_sides and min(self._uss_sides[k] for k in ("lf", "rf", "lr")) < 2.0)):
       cloudlog.event("ussassist", off=round(off, 3), cb=round(cb, 3), rc=self._road_context, v=round(CS.vEgo, 1),
                      sides={k: round(v, 2) for k, v in (self._uss_sides or {}).items() if k != "t"},
                      edge=[None if g is None else round(g, 2) for g in gaps])
     return off
+
+  def _rgasse_step(self, CS, model_v2, lat_free, width, f) -> float:
+    """rgasse-se: feed the Rettungsgasse state machine; publish its state for the UI, read the UI's choice."""
+    now = time.monotonic()
+    if f % 10 == 0 and self._mem_params is not None:
+      try:
+        c = self._mem_params.get("RgChoice")
+        self._rg_choice = c if isinstance(c, dict) else None
+      except Exception:
+        self._rg_choice = None
+    lead_d = None
+    try:
+      l = model_v2.leadsV3[0]                   # camera lead (this car has no radar; radard uses the same)
+      lead_d = float(l.x[0]) if l.prob > 0.5 else None
+    except Exception:
+      lead_d = None
+    rooms = [None, None]
+    try:
+      ll, edges, stds = model_v2.laneLines, model_v2.roadEdges, model_v2.roadEdgeStds
+      if stds[0] < 0.5:
+        rooms[0] = abs(float(edges[0].y[0]) - float(ll[1].y[0]))
+      if stds[1] < 0.5:
+        rooms[1] = abs(float(edges[1].y[0]) - float(ll[2].y[0]))
+    except Exception:
+      pass
+    limit = 0.0 if width is None else max(0.0, 0.5 * width - CAR_HALF_WIDTH - RG_LINE_MARGIN)
+    rg = self.rgasse.update(self._rg_on and lat_free, CS.vEgo, lead_d, rooms[0], rooms[1], self._rg_choice,
+                            now, DT_CTRL, limit)
+    if f % 10 == 0 and self._mem_params is not None:
+      try:
+        self._mem_params.put_nonblocking("RgState", self.rgasse.status(now))
+      except Exception:
+        pass
+    if f % 100 == 0 and self.rgasse.state != "idle":
+      cloudlog.event("rgasse", **{k: v for k, v in self.rgasse.status(now).items() if k != "since"},
+                     v=round(CS.vEgo, 1), lead=None if lead_d is None else round(lead_d, 1),
+                     rooms=[None if r is None else round(r, 2) for r in rooms])
+    return rg
 
   def _read_lane_centering_enabled(self) -> None:
     """
@@ -444,8 +495,9 @@ class Controls:
       ly, ry = (float(ll[1].y[0]), float(ll[2].y[0])) if lines_ok else (None, None)
       lines_ok = bool(lines_ok) and 2.6 < ry - ly < 4.6
       lean_on = CC.latActive and model_v2.meta.laneChangeState == LaneChangeState.off and not (CS.leftBlinker or CS.rightBlinker)
+      rg_out = self.rgasse.state == "active" or abs(self.rgasse.offset) > 0.01   # rgasse-se: works at queue speeds
       lean_k = self.lean_steer.update(self.lane_centering.dynamic_offset if lean_on else 0.0, CS.vEgo, ly, ry,
-                                      lines_ok and lean_on, DT_CTRL)
+                                      lines_ok and lean_on, DT_CTRL, min_v=1.0 if rg_out else 10.0)
       if CC.latActive and math.isfinite(lean_k):
         new_desired_curvature += lean_k
     except Exception:

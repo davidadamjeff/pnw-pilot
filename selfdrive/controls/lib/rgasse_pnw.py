@@ -1,0 +1,92 @@
+"""rgasse-se: Rettungsgasse (emergency corridor) in a standing queue.
+
+When the car has been in a queue for a while (slow, a lead close ahead) on a road with more than one lane in
+our direction, the onroad UI offers LEFT / RIGHT / OFF. The German rule is the suggestion: the leftmost lane
+goes left, every other lane goes right. A tap picks the side; with no tap the suggestion applies after
+AUTO_S (only when the lane could be told). The car then shifts up to OFFSET_M inside its lane, slowly, and
+glides back once the queue dissolves.
+
+Pure: controlsd feeds it, the UI reads `status` (mem param RgState) and writes the choice (mem param RgChoice).
+"""
+import numpy as np
+
+QUEUE_V = 30 / 3.6          # m/s: below this ...
+QUEUE_S = 10.0              # ... for this long, with a lead close ahead -> queue
+LEAD_D = 40.0               # m: lead within this counts as a queue (or we are at a standstill)
+EXIT_V = 40 / 3.6           # m/s: above this ...
+EXIT_S = 3.0                # ... for this long -> the queue is over
+AUTO_S = 6.0                # s: the suggestion applies by itself after this, if nobody tapped
+OFFSET_M = 0.60             # m to the side
+LINE_MARGIN = 0.10          # m kept between the body and the lane line
+RATE_IN = 0.10              # m/s
+RATE_OUT = 0.10             # m/s
+LANE_ROOM = 2.5             # m between our lane line and the road edge = there is a lane on that side
+NO_LANE = 1.5               # m: less than this = no lane on that side
+
+
+def suggest_side(left_room, right_room):
+  """German rule. left/right_room: m between our lane line and the road edge on that side (None = unknown).
+  Returns ("L" | "R" | None, multi_lane: bool | None)."""
+  left_lane = None if left_room is None else (True if left_room > LANE_ROOM else (False if left_room < NO_LANE else None))
+  right_lane = None if right_room is None else (True if right_room > LANE_ROOM else (False if right_room < NO_LANE else None))
+  if left_lane is False and right_lane is False:
+    return None, False                  # single lane: no corridor to form
+  if left_lane is True:
+    return "R", True                    # a lane to our left -> we are not leftmost -> right
+  if left_lane is False and right_lane is True:
+    return "L", True                    # leftmost lane -> left
+  return None, None                     # cannot tell
+
+
+class Rettungsgasse:
+  def __init__(self) -> None:
+    self.state = "idle"                 # idle | suggest | active | off
+    self.side = None
+    self.sug = None
+    self.offset = 0.0
+    self.slow_s = 0.0
+    self.fast_s = 0.0
+    self.since = 0.0                    # monotonic time the queue started
+
+  def update(self, enabled: bool, v_ego: float, lead_d, left_room, right_room, choice, now: float,
+             dt: float, line_limit: float = OFFSET_M) -> float:
+    """lead_d: m to the lead (None = no lead). choice: {"side": "L"|"R"|"X", "t": monotonic} or None.
+    line_limit: the most the car may move inside its lane right now (m). Returns the offset (m, +right)."""
+    if not enabled:
+      self.state, self.side, self.sug = "idle", None, None
+      self.slow_s = self.fast_s = 0.0
+    else:
+      queued = v_ego < QUEUE_V and (v_ego < 0.5 or (lead_d is not None and lead_d < LEAD_D))
+      self.slow_s = self.slow_s + dt if queued else 0.0
+      self.fast_s = self.fast_s + dt if v_ego > EXIT_V else 0.0
+      if self.state == "idle":
+        if self.slow_s >= QUEUE_S:
+          sug, multi = suggest_side(left_room, right_room)
+          if multi is not False:
+            self.state, self.sug, self.side, self.since = "suggest", sug, None, now
+      elif self.fast_s >= EXIT_S:
+        self.state, self.side, self.sug = "idle", None, None
+      if self.state in ("suggest", "active", "off"):
+        c = choice if isinstance(choice, dict) else None
+        if c is not None and float(c.get("t", 0.0)) >= self.since:
+          s = c.get("side")
+          if s in ("L", "R"):
+            self.state, self.side = "active", s
+          elif s == "X":
+            self.state, self.side = "off", None
+        elif self.state == "suggest" and self.sug is not None and now - self.since >= AUTO_S:
+          self.state, self.side = "active", self.sug
+    target = 0.0
+    if self.state == "active" and self.side is not None:
+      m = float(np.clip(line_limit, 0.0, OFFSET_M))
+      target = -m if self.side == "L" else m
+    rate = RATE_IN if abs(target) > abs(self.offset) else RATE_OUT
+    self.offset += float(np.clip(target - self.offset, -rate * dt, rate * dt))
+    return self.offset
+
+  def status(self, now: float) -> dict:
+    auto = None
+    if self.state == "suggest" and self.sug is not None:
+      auto = max(0.0, AUTO_S - (now - self.since))
+    return {"st": self.state, "sug": self.sug, "side": self.side, "auto": None if auto is None else round(auto, 1),
+            "off": round(self.offset, 2), "since": self.since, "t": now}

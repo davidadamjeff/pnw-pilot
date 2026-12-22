@@ -26,16 +26,19 @@ LEAN_MIN_V = 50 / 3.6            # m/s
 CAR_HALF_WIDTH = 0.98            # m, Model S body
 BARRIER_MATCH_M = 0.4            # sensor distance within this of the model's road-edge gap -> guardrail
 # distance (m) -> lean (m, away from the object)
-CAR_D = [0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0]
-CAR_LEAN = [0.30, 0.22, 0.15, 0.10, 0.07, 0.04, 0.0]
+# ussassist v2 (2026-12-22 autobahn): v1 leaned for every car passing within 2 m and weaved from side to side
+# in steady overtaking traffic. Now only cars really close (< 1.4 m), present for 0.4 s, slower, longer hold.
+CAR_D = [0.8, 1.0, 1.2, 1.4]
+CAR_LEAN = [0.25, 0.15, 0.06, 0.0]
+PERSIST_N = 40                   # ticks (0.4 s): a car counts only at the farthest distance seen over this window
 BARRIER_D = [0.5, 1.0, 1.2, 1.4, 1.6, 1.7]
 BARRIER_LEAN = [0.20, 0.12, 0.08, 0.05, 0.025, 0.0]
 # lateral speed (m/s) by the pushing side's distance; one step faster if it closes in > 0.3 m/s
 RATE_D = [0.9, 1.2, 1.6]
-RATES = [0.25, 0.15, 0.10, 0.05]
+RATES = [0.12, 0.08, 0.05, 0.04]
 CLOSING_FAST = 0.3               # m/s
 RETURN_RATE = 0.03               # m/s
-HOLD_S = 2.0
+HOLD_S = 3.0
 ROOM_FULL, ROOM_NONE = 2.0, 1.4  # m: room on the side we move toward
 
 
@@ -122,7 +125,10 @@ class LeanAway:
       dr = sides["rf"]                               # rear right excluded (see module doc)
       cl, cr = self._closing(0, dl, dt), self._closing(1, dr, dt)
       self.hist.append((dl, dr))
-      push_l, push_r = self._push(dl, left_edge_gap), self._push(dr, right_edge_gap)
+      recent = list(self.hist)[-PERSIST_N:]
+      pl = max(h[0] for h in recent) if len(recent) >= PERSIST_N else 5.0   # persistent distance
+      pr = max(h[1] for h in recent) if len(recent) >= PERSIST_N else 5.0
+      push_l, push_r = self._push(pl, left_edge_gap), self._push(pr, right_edge_gap)
       target = push_l - push_r
       # room on the side we move toward (all sensors on that side, rear right included)
       toward = min(sides["rf"], sides["rr"]) if target > 0 else dl
@@ -165,10 +171,13 @@ class LeanSteer:
     self.i = 0.0
     self.base = None
 
-  def update(self, offset: float, v_ego: float, left_y, right_y, lines_ok: bool, dt: float) -> float:
+  def update(self, offset: float, v_ego: float, left_y, right_y, lines_ok: bool, dt: float,
+             min_v: float = 10.0) -> float:
+    if v_ego < 0.5:
+      return self.bias                            # rgasse-se: standing still -- hold, no wind-up
     v = max(v_ego, 1.0)
     target = 0.0
-    if lines_ok and left_y is not None and right_y is not None and v_ego > 10.0:
+    if lines_ok and left_y is not None and right_y is not None and v_ego > min_v:
       disp = -0.5 * (left_y + right_y)            # car position from lane centre, +right
       if self.base is None:
         self.base = disp
