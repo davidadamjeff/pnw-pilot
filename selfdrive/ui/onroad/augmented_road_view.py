@@ -40,6 +40,10 @@ ROAD_CAM_MIN_SPEED = 15.0  # m/s (34 mph)
 INF_POINT = np.array([1000.0, 0.0, 0.0])
 
 
+NIGHT_SHADE_MAX = 150     # nightdim-se: veil alpha (0..255) in full darkness -> ~40 % of the picture's brightness
+NIGHT_SHADE_LIGHT = 30.0  # nightdim-se: ui_state.light_sensor (100 - exposure %) below which the veil fades in
+
+
 class AugmentedRoadView(CameraView):
   def __init__(self, stream_type: VisionStreamType = VisionStreamType.VISION_STREAM_ROAD):
     super().__init__("camerad", stream_type)
@@ -69,6 +73,18 @@ class AugmentedRoadView(CameraView):
 
     # debug
     self._pm = messaging.PubMaster(['uiDebug'])
+
+  @staticmethod
+  def _night_shade() -> int:
+    """nightdim-se (driver 2026-12-22: 8 % backlight 'made no difference'): with night mode on, a black veil over
+    the onroad view, fading in as it gets dark (road camera exposure). Alerts are drawn above it at full brightness."""
+    try:
+      if not ui_state.night_dim or ui_state.light_sensor < 0:
+        return 0
+      dark = min(max((NIGHT_SHADE_LIGHT - ui_state.light_sensor) / NIGHT_SHADE_LIGHT, 0.0), 1.0)
+      return int(NIGHT_SHADE_MAX * dark)
+    except Exception:
+      return 0
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -124,6 +140,9 @@ class AugmentedRoadView(CameraView):
     self.uss_indicator.render(self._content_rect)  # ussview-se
     self.rgasse_card.render(self._content_rect)  # rgasse-se (under the alerts: an openpilot alert covers it)
     self.quick_bar.render(self._content_rect)  # quickbar-se
+    shade = self._night_shade()                # nightdim-se: everything but the alerts, darker at night
+    if shade:
+      rl.draw_rectangle_rec(self._content_rect, rl.Color(0, 0, 0, shade))
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
 
@@ -135,6 +154,12 @@ class AugmentedRoadView(CameraView):
 
     # Draw colored border based on driving state
     self._draw_border(rect)
+    if shade:                                  # nightdim-se: the border ring too
+      c, k = rl.Color(0, 0, 0, shade), self._content_rect
+      rl.draw_rectangle_rec(rl.Rectangle(rect.x, rect.y, rect.width, k.y - rect.y), c)
+      rl.draw_rectangle_rec(rl.Rectangle(rect.x, k.y + k.height, rect.width, rect.y + rect.height - k.y - k.height), c)
+      rl.draw_rectangle_rec(rl.Rectangle(rect.x, k.y, k.x - rect.x, k.height), c)
+      rl.draw_rectangle_rec(rl.Rectangle(k.x + k.width, k.y, rect.x + rect.width - k.x - k.width, k.height), c)
 
     # publish uiDebug
     msg = messaging.new_message('uiDebug')
