@@ -717,5 +717,23 @@ def test_queuesoft_keeps_a_gap_and_steps_aside_when_tight():
   f = v.queue_soft_floor(_QL(19.0, 5.0, -2.7), 9.4)
   assert f > -2.5 and v._queue_min_gap(9.4, 19.0, 5.0, -2.7, -(f + 0.05)) >= 0.0     # the floor's own decel keeps >= 3.5 m
   assert _qs(10.0, 6.0, 2.0, -3.0) is None                            # too tight for 3 m/s^2: MPC unlimited
-  assert _qs(25.0, 30.0, 20.0, -2.0) is None                          # highway speed: not this rule
+  assert -3.1 < _qs(25.0, 30.0, 20.0, -2.0) < -2.0                    # flow-se: highway too (we are 18 km/h faster)
   assert _qs(10.0, 30.0, 12.0, 0.5) > -0.3                            # lead faster: nothing to brake for
+
+
+# --- flow-se ----------------------------------------------------------------------------------------------------------
+def test_flow_highway_buffer_but_emergency_room():
+  # 113 km/h, 46 m behind a lead easing at -1.1 (14:44:55 bookmark area): coast/regen, not -1.3 like the MPC did
+  f = _qs(31.4, 46.0, 28.9, -1.1)
+  assert f is not None and -1.0 < f < -0.3
+  v = PnwVehicle(FakeCP("TESLA_MODEL_S_HW3", "tesla", op_long=True))
+  # the closest gap the floor accepts at 100+ km/h is 2 m + 0.6 s: room to match a lead's emergency stop
+  assert v._queue_min_gap(30.0, 2.0 + 0.6 * 30.0 + 0.01, 30.0, 0.0, 0.0) >= 0.0
+  assert v._queue_min_gap(30.0, 2.0 + 0.6 * 30.0 - 0.5, 30.0, 0.0, 0.0) < 0.0
+  # 82 km/h onto a lead braking -3.7 with 23 m (the real FCW 14:24:46): needs > 3 m/s^2 -> MPC brakes freely
+  assert _qs(22.8, 23.0, 19.4, -3.7) is None
+
+
+def test_flow_xtra_gap_and_stop_shift():
+  assert pv._XTRA_T_FOLLOW == 1.5
+  assert PnwVehicle.stop_shift(True) == 3.0 and PnwVehicle.stop_shift(False) == 0.0

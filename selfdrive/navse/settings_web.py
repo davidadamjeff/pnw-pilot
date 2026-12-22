@@ -123,7 +123,7 @@ SV = {
 
 # per option: what each button does
 SV_OPTS = {
-  "Personality": ["1,0 s lucka i alla farter, kör lika mjukt som Standard",
+  "Personality": ["Ditt eget avstånd: 1,5 s i fart, stannar 3 m bakom, mjukt som Standard",
                   "Kortare avstånd, snabbare med gas och broms",
                   "Rekommenderat, normalt avstånd",
                   "Längre avstånd till bilen framför"],

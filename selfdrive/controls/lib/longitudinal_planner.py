@@ -314,7 +314,8 @@ class LongitudinalPlanner:
       t_follow_override = lc_t
     self._t_follow_used = get_T_FOLLOW(personality) if t_follow_override is None else float(t_follow_override)  # softapproach-se
     self.mpc.update(radar_plan, v_cruise, personality=sm['selfdriveState'].personality,
-                     t_follow_override=t_follow_override)
+                     t_follow_override=t_follow_override,
+                     stop_shift=self.veh.stop_shift(xtra))  # flow-se
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)

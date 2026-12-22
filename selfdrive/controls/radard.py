@@ -420,8 +420,10 @@ class RadarD:
       lines = [(list(ll.x), list(ll.y)) for ll in md.laneLines]
       tracks = [(tid, tr.dRel, tr.yRel, tr.vLead, tr.aLeadK) for tid, tr in lead_tracks.items()]
       L = self.radar_state.leadOne
-      lc_state = {1: "pre", 2: "start", 3: "finish"}.get(int(md.meta.laneChangeState), "off")
-      lc_dir = {1: "left", 2: "right"}.get(int(md.meta.laneChangeDirection), "none")
+      # capnp enums are not ints (2026-12-22: int() here raised on every drive -> the log never ran); match names.
+      lc_state = {"preLaneChange": "pre", "laneChangeStarting": "start",
+                  "laneChangeFinishing": "finish"}.get(str(md.meta.laneChangeState), "off")
+      lc_dir = {"left": "left", "right": "right"}.get(str(md.meta.laneChangeDirection), "none")
       self._adj.update(self.current_time, self.v_ego, tracks, lines, list(md.laneLineProbs),
                        (bool(L.status), float(L.dRel), float(L.vLead), int(L.radarTrackId)), lc_state, lc_dir)
       if self._adj_n % 40 == 0:

@@ -50,7 +50,9 @@ _TIGHT_DT_DEFAULT = 0.05             # planner tick (DT_MDL) when the caller doe
 # and holds a FIXED 1.0 s gap at all speeds (driver's choice 2026-12-21: no calm-lead wait, no speed
 # floor). The planner runs Xtra with Standard's jerk factor, so it is as smooth as Standard/Relaxed
 # rather than as twitchy as Aggressive (jerk factor 0.5).
-_XTRA_T_FOLLOW = 1.0
+_XTRA_T_FOLLOW = 1.5                 # flow-se (2026-12-22): the driver's own following gap in the A7 queue log
+                                     # was ~3 m + 1.5..1.7 s at 30..100 km/h; 1.0 s left no room to coast.
+_XTRA_STOP_SHIFT = 3.0               # m, flow-se: the MPC stops 6 - 3 = 3 m behind (driver: 1.5..4.7 m)
 
 # lcmerge-se: soft gap after a lane change. When the car changes lanes, the camera picks up the car
 # ahead in the NEW lane, often closer than the personality gap; the MPC then braked hard mid-change
@@ -115,9 +117,13 @@ _SOFT_LEAD_HARD_BRAKE = -2.5         # m/s^2 filtered aLeadK: lead braking this 
 # buffer instead of braking as hard as it does to keep the full following distance. The MPC still aims for its
 # normal gap; this only limits how hard it may brake for the lead to what keeps QS_GAP_MIN + QS_GAP_T * v to it,
 # assuming the lead keeps braking as now until it stops.
-_QS_V_MAX = 70.0 / 3.6               # m/s, queue / city speeds only
+_QS_V_MAX = 150.0 / 3.6              # m/s, flow-se: the gap is a buffer at every speed (driver 2026-12-22)
 _QS_GAP_MIN = 2.0                    # m, closest we accept to a stopped lead (driver: 2 m is enough)
-_QS_GAP_T = 0.2                      # s, + this much time gap while moving
+_QS_GAP_T = 0.2                      # s, + this much time gap while moving (queue speeds)
+# flow-se: at higher speed the closest accepted gap grows to _QS_GAP_T_HI s, so even then a lead that suddenly
+# brakes as hard as it can can still be matched with equal braking after our ~0.6 s reaction (no collision).
+_QS_GAP_T_HI = 0.6
+_QS_GAP_T_V = (50.0 / 3.6, 100.0 / 3.6)
 _QS_K = 1.0
 _QS_MARGIN = 0.05                    # m/s^2 (driver: rather land at 2 m than brake a bit too hard)
 _QS_A_MAX = 3.0                      # m/s^2: needs more than this -> no floor (MPC brakes freely)
@@ -1163,8 +1169,10 @@ class PnwVehicle:
     """queuesoft-se: smallest (gap - required gap) over the next 8 s if we brake at a constant a (> 0) and the lead
     keeps its accel al (<= 0) until it stops."""
     worst, t, xe, ve, xl, vlt = float('inf'), 0.0, 0.0, v, d, vl
+    lo_v, hi_v = _QS_GAP_T_V                                             # flow-se
+    gap_t = _QS_GAP_T + (_QS_GAP_T_HI - _QS_GAP_T) * min(max((v - lo_v) / (hi_v - lo_v), 0.0), 1.0)
     while t < 8.0:
-      worst = min(worst, (xl - xe) - (_QS_GAP_MIN + _QS_GAP_T * ve))
+      worst = min(worst, (xl - xe) - (_QS_GAP_MIN + gap_t * ve))
       if ve <= 0.0 and vlt <= 0.0:
         break
       dt = 0.1
@@ -1173,6 +1181,11 @@ class PnwVehicle:
       xl += 0.5 * (vlt + vl2) * dt
       ve, vlt, t = ve2, vl2, t + dt
     return worst
+
+  @staticmethod
+  def stop_shift(xtra: bool) -> float:
+    """flow-se: metres the MPC's stopping distance is shortened by (Xtra only)."""
+    return _XTRA_STOP_SHIFT if xtra else 0.0
 
   def queue_soft_floor(self, lead, v_ego: float) -> float | None:
     """queuesoft-se: lowest accel (m/s^2, negative) for lead-induced MPC braking at queue speeds, or None."""

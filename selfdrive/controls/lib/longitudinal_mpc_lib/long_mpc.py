@@ -313,7 +313,8 @@ class LongitudinalMpc:
     lead_xv = self.extrapolate_lead(x_lead, v_lead, a_lead, a_lead_tau)
     return lead_xv
 
-  def update(self, radarstate, v_cruise, personality=log.LongitudinalPersonality.standard, t_follow_override=None):
+  def update(self, radarstate, v_cruise, personality=log.LongitudinalPersonality.standard, t_follow_override=None,
+             stop_shift=0.0):
     # tightfollow2pnw: optional per-car override of the personality's T_FOLLOW target (e.g. the
     # Lightning's Aggressive gap vs. its stock ACC). None (every other caller/car) = unchanged
     # upstream behavior; gated at the planner layer via the PnwVehicle capability, never here.
@@ -327,8 +328,12 @@ class LongitudinalMpc:
     # To estimate a safe distance from a moving lead, we calculate how much stopping
     # distance that lead needs as a minimum. We can add that to the current distance
     # and then treat that as a stopped car/obstacle at this new distance.
-    lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1])
-    lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1])
+    # flow-se: stop_shift (m) moves real leads that much further away for the solver only, so it stops
+    # STOP_DISTANCE - stop_shift behind (STOP_DISTANCE is compiled into the solver). FCW below keeps the real lead.
+    sh0 = float(stop_shift) if radarstate.leadOne.status else 0.0
+    sh1 = float(stop_shift) if radarstate.leadTwo.status else 0.0
+    lead_0_obstacle = lead_xv_0[:,0] + sh0 + get_stopped_equivalence_factor(lead_xv_0[:,1])
+    lead_1_obstacle = lead_xv_1[:,0] + sh1 + get_stopped_equivalence_factor(lead_xv_1[:,1])
 
     # Fake an obstacle for cruise, this ensures smooth acceleration to set speed
     # when the leads are no factor.
