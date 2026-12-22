@@ -91,7 +91,7 @@ def test_rear_right_never_pushes():
 
 def test_far_or_brief_car_ignored():
   la = LeanAway()
-  assert run(la, 300, sides(lf=1.6)) == 0.0     # v2: nothing beyond 1.4 m
+  assert run(la, 240, sides(lf=1.6)) == 0.0     # v2: nothing beyond 1.4 m before 2.5 s
   la = LeanAway()
   run(la, 120, sides(lf=0.8))                    # 1.2 s overtaking car
   assert run(la, 100, sides()) == 0.0
@@ -190,3 +190,14 @@ def test_curve_bias_off_on_freeway_unknown_fast_blocked_or_inactive():
   assert cb_run(300, curv_ahead=-2.0 / 22.0 ** 2, road_context="unknown") > 0.19
   assert cb_run(300, curv_ahead=-2.0 / 22.0 ** 2, right_room=1.3) == 0.0
   assert cb_run(300, active=False) == 0.0
+
+
+def test_truck_alongside_gets_a_small_slow_lean():
+  la = LeanAway()
+  assert run(la, 249, sides(rf=2.0)) == 0.0     # not before 2.5 s
+  off = run(la, 600, sides(rf=2.0))
+  assert abs(off + 0.12) < 1e-3                 # 12 cm away from a truck at 2.0 m
+  la = LeanAway()
+  assert abs(run(la, 900, sides(lf=2.2)) - 0.06) < 1e-3
+  la = LeanAway()
+  assert run(la, 900, sides(lf=2.5)) == 0.0

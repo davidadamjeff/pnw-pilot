@@ -318,7 +318,7 @@ class Controls:
     rg = self._rgasse_step(CS, model_v2, lat_free, width, f)
     if abs(rg) > 0.005:
       off = rg
-    if f % 50 == 0 and (abs(off) > 0.005 or abs(cb) > 0.005 or (self._uss_sides and min(self._uss_sides[k] for k in ("lf", "rf", "lr")) < 2.0)):
+    if f % 50 == 0 and (abs(off) > 0.005 or abs(cb) > 0.005 or (self._uss_sides and min(self._uss_sides[k] for k in ("lf", "rf", "lr", "rr")) < 2.6)):
       cloudlog.event("ussassist", off=round(off, 3), cb=round(cb, 3), rc=self._road_context, v=round(CS.vEgo, 1),
                      sides={k: round(v, 2) for k, v in (self._uss_sides or {}).items() if k != "t"},
                      edge=[None if g is None else round(g, 2) for g in gaps])

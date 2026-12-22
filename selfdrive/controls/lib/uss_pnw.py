@@ -30,6 +30,11 @@ BARRIER_MATCH_M = 0.4            # sensor distance within this of the model's ro
 # in steady overtaking traffic. Now only cars really close (< 1.4 m), present for 0.4 s, slower, longer hold.
 CAR_D = [0.8, 1.0, 1.2, 1.4]
 CAR_LEAN = [0.25, 0.15, 0.06, 0.0]
+# Long neighbours (trucks, cars driving alongside -- normally 2.0-2.4 m on the sensor, log 2026-12-21): a small,
+# slow lean once one has been beside us 2.5 s. Overtaking cars are gone long before that.
+LONG_D = [1.4, 2.0, 2.2, 2.4]
+LONG_LEAN = [0.12, 0.12, 0.06, 0.0]
+LONG_N = 250                     # ticks (2.5 s)
 PERSIST_N = 150                  # ticks (1.5 s): a car counts only at the farthest distance seen over this window --
                                  # an overtaking car is beside the sensor ~1 s (log 07:59: 0.77 m for one sample), a car
                                  # or truck driving alongside stays; only the latter is worth moving for
@@ -103,7 +108,7 @@ class LeanAway:
   def __init__(self) -> None:
     self.offset = 0.0
     self.hold = 0.0
-    self.hist = deque(maxlen=PERSIST_N)          # (left, right) distances over the last 1.5 s
+    self.hist = deque(maxlen=LONG_N)             # (left, right) distances over the last 2.5 s
 
   def _closing(self, i: int, d: float, dt: float) -> float:
     """Lateral closing speed (m/s) over the last ~0.5 s; 0 unless the object was present throughout."""
@@ -112,13 +117,16 @@ class LeanAway:
       return 0.0
     return (recent[0][i] - d) / (len(recent) * dt)
 
-  def _push(self, d: float, edge_gap: float | None) -> float:
-    if d >= 4.9:
+  def _push(self, d: float, edge_gap: float | None, d_long: float = 5.0) -> float:
+    """d: farthest distance over 1.5 s; d_long: over 2.5 s (a long neighbour)."""
+    if d >= 4.9 and d_long >= 4.9:
       return 0.0
     barrier = edge_gap is not None and abs(d - edge_gap) < BARRIER_MATCH_M
     if barrier:
       return float(np.interp(d, BARRIER_D, BARRIER_LEAN))
-    return float(np.interp(d, CAR_D, CAR_LEAN))
+    near = float(np.interp(d, CAR_D, CAR_LEAN)) if d < 4.9 else 0.0
+    far = float(np.interp(d_long, LONG_D, LONG_LEAN)) if d_long < 4.9 else 0.0
+    return max(near, far)
 
   def update(self, active: bool, sides: dict | None, v_ego: float, left_edge_gap: float | None,
              right_edge_gap: float | None, dt: float) -> float:
@@ -128,10 +136,13 @@ class LeanAway:
       dr = sides["rf"]                               # rear right excluded (see module doc)
       cl, cr = self._closing(0, dl, dt), self._closing(1, dr, dt)
       self.hist.append((dl, dr))
-      recent = list(self.hist)[-PERSIST_N:]
+      allh = list(self.hist)
+      recent = allh[-PERSIST_N:]
       pl = max(h[0] for h in recent) if len(recent) >= PERSIST_N else 5.0   # persistent distance
       pr = max(h[1] for h in recent) if len(recent) >= PERSIST_N else 5.0
-      push_l, push_r = self._push(pl, left_edge_gap), self._push(pr, right_edge_gap)
+      ll = max(h[0] for h in allh) if len(allh) >= LONG_N else 5.0          # long neighbour
+      lr = max(h[1] for h in allh) if len(allh) >= LONG_N else 5.0
+      push_l, push_r = self._push(pl, left_edge_gap, ll), self._push(pr, right_edge_gap, lr)
       target = push_l - push_r
       # room on the side we move toward (all sensors on that side, rear right included)
       toward = min(sides["rf"], sides["rr"]) if target > 0 else dl
