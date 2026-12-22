@@ -394,6 +394,14 @@ class LongitudinalPlanner:
         ot_floor = None
       if ot_floor is not None:
         output_a_target_mpc = max(output_a_target_mpc, ot_floor)
+    # lclock-se: during a lane change the MPC lead sits in neither the old nor the new lane -> lift-off at most
+    try:
+      if self._side_on and self.mpc.source in (LongitudinalPlanSource.lead0, LongitudinalPlanSource.lead1):
+        si = self._side_mem.get("SideRadar")
+        if isinstance(si, dict) and si.get("loff") and time.monotonic() - float(si.get("t", -1e9)) < 0.5:
+          output_a_target_mpc = max(output_a_target_mpc, -0.3)
+    except Exception:
+      pass
     if getattr(self, "side_boost", None) is not None:              # lcboost-se
       output_a_target_mpc = max(output_a_target_mpc, self.side_boost)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration

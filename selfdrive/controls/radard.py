@@ -409,7 +409,7 @@ class RadarD:
     """sideradar-se: the live cut-in / lane-change target (adjlane) to the planner via the mem param SideRadar,
     only while there is something (and once when it clears)."""
     live = getattr(self._adj, "live", None) or {}
-    has = bool(live.get("cut") or live.get("lc") or live.get("risk") or live.get("lcc") is not None)
+    has = bool(live.get("cut") or live.get("lc") or live.get("risk") or live.get("lcc") is not None or live.get("loff"))
     if not has and not getattr(self, "_side_had", False):
       return
     self._side_had = has
@@ -421,7 +421,7 @@ class RadarD:
                                                  "cut": [round(x, 2) for x in live["cut"]] if live.get("cut") else None,
                                                  "lc": [round(float(x), 2) for x in live["lc"]] if live.get("lc") else None,
                                                  "risk": [round(x, 2) for x in live["risk"]] if live.get("risk") else None,
-                                                 "lcc": live.get("lcc"), "dir": live.get("dir")})
+                                                 "lcc": live.get("lcc"), "dir": live.get("dir"), "loff": live.get("loff")})
 
   def _uss_front(self, lead: dict) -> dict:
     """ussfront-se: radar -> front ultrasonic -> camera (see ussfront_se). Any error turns it off for the drive."""

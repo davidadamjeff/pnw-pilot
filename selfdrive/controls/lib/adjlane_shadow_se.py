@@ -48,6 +48,14 @@ STOP_DISTANCE = 6.0
 # 70-90 m 10 % / 0.9 / 0.3 m, > 90 m 15-20 % / 0.6-1.8 / 0.3-0.4 m.
 LIVE_D_MAX = 50.0           # m, cut-in: needs the sideways speed, so only where the jitter is small
 LIVE_LC_D_MAX = 70.0        # m, lane-change target: only the lane and the speed are needed
+# lclock-se (A7 16:46:53, driver: "why did it slow down"): changing right at 140 the model re-indexed its lane lines
+# half-way over, so the lane two over became "right" and its 89 km/h car the lane-change target; the MPC also took
+# that car as its lead (-0.9 m/s^2). The boundary line being crossed is followed by continuity, so after crossing the
+# target lane is "own", and a lead in neither the old nor the target lane is flagged (loff) for the planner.
+LC_LINE_D = 10.0            # m, distance at which the boundary line is followed
+LOFF_MARGIN = 0.6           # m beyond a lane line before a lead counts as in another lane
+LOFF_D_MAX = 90.0           # m
+LOFF_D_MIN = 25.0           # m: anything nearer is braked for whatever lane it seems to be in
 
 
 def _interp_line(line, d):
@@ -67,6 +75,8 @@ class AdjLaneShadow:
     self.last_lead_id = -1
     self.last_lc_t = -1e9
     self.out: list[dict] = []
+    self.lc_line = None         # lclock-se: model-frame y of the boundary line being crossed (at LC_LINE_D)
+    self.lc_crossed = False
 
   # ---- geometry --------------------------------------------------------------------------------------------
   @staticmethod
@@ -106,6 +116,22 @@ class AdjLaneShadow:
     live_cut = None             # sideradar-se: (d, vL) of the nearest neighbour car moving into our lane now
     live_risk = None            # cutin2-se: (d, vL) of the nearest slower, braking neighbour car ahead
     lanes: dict[str, list] = {"left": [], "right": [], "own": []}
+    # lclock-se: follow the boundary line through the lane change
+    lc_on = lc_state in ("pre", "start", "finish") and lc_dir in ("left", "right")
+    if not lc_on:
+      self.lc_line, self.lc_crossed = None, False
+    else:
+      bn = self.lane_bounds(lines, probs, LC_LINE_D)
+      if bn is not None:
+        before = bn[2] if lc_dir == "right" else bn[1]           # the line we will cross
+        after = bn[1] if lc_dir == "right" else bn[2]            # where it sits once the model re-indexes
+        if self.lc_line is None:
+          self.lc_line = before
+        elif not self.lc_crossed and abs(after - self.lc_line) < abs(before - self.lc_line) and abs(after - self.lc_line) < 1.0:
+          self.lc_crossed = True
+        self.lc_line = after if self.lc_crossed else before
+    lead_id_now = int(lead[3]) if lead[0] else -1
+    lead_geo = None
     for tid, d, y_rel, v_lead, a_lead in tracks:
       if not (0.0 < d <= MAX_D) or not math.isfinite(v_lead) or v_lead < MIN_MOVING_V:
         continue
@@ -113,6 +139,8 @@ class AdjLaneShadow:
       if b is None:
         continue
       y = -y_rel
+      if tid == lead_id_now:
+        lead_geo = (d, y, b)
       lane, edge = self.classify(y, b)
       if lane is None:
         continue
@@ -171,13 +199,25 @@ class AdjLaneShadow:
     live_lc, live_lcc = None, None
     if lc_state in ("pre", "start", "finish") and lc_dir in ("left", "right"):   # whole change: keep tracking it
       stage = {"pre": 0, "start": 1, "finish": 2}[lc_state]
-      near = [c for c in lanes[lc_dir] if c[0] <= LIVE_LC_D_MAX]
+      if self.lc_crossed:
+        stage = 2                                      # over the line: in the new lane now
+      near = [c for c in lanes["own" if self.lc_crossed else lc_dir] if c[0] <= LIVE_LC_D_MAX]
       if near:
         c = min(near)
         live_lc = (c[0], c[1], stage)
       elif self.lane_bounds(lines, probs, 40.0) is not None:
         live_lcc = stage                               # lcboost-se: target lane seen and empty within 70 m
-    self.live = {"cut": live_cut, "lc": live_lc, "risk": live_risk, "lcc": live_lcc,
+    # lclock-se: lead in neither the lane we leave nor the one we go to (clearly past a line)
+    loff = None
+    if lc_on and lead_geo is not None and LOFF_D_MIN <= lead_geo[0] <= LOFF_D_MAX:
+      d, y, (l0, l1, l2, l3) = lead_geo
+      if lc_dir == "right":
+        lo, hi = (l0, l2) if self.lc_crossed else (l1, l3)   # old + new lane
+      else:
+        lo, hi = (l1, l3) if self.lc_crossed else (l0, l2)
+      if y < lo - LOFF_MARGIN or y > hi + LOFF_MARGIN:
+        loff = round(d, 1)
+    self.live = {"cut": live_cut, "lc": live_lc, "risk": live_risk, "lcc": live_lcc, "loff": loff,
                  "dir": lc_dir if lc_state in ("pre", "start", "finish") else None}
 
     # lane change: the target lane's nearest car ahead
