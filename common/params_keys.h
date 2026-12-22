@@ -297,7 +297,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HaUploadAbroad", {PERSISTENT, BOOL, "0"}},     // haupload-se: mobile-data upload outside Sweden too. Off = mobile data only in Sweden (GPS).
     {"HaUploadAnyNetwork", {PERSISTENT, BOOL, "1"}}, // haupload-se: upload on any link (hotspot/metered too). Off = unmetered Wi-Fi only.
     {"HaUploadCamera", {PERSISTENT, BOOL, "0"}},
-    {"TeslaRadarSE", {PERSISTENT, BOOL, "0"}},      // radarse: use the Model S HW2/HW3 Bosch radar for leads (card.py)
+    {"TeslaRadarSE", {PERSISTENT, BOOL, "1"}},      // radarse: use the Model S HW2/HW3 Bosch radar for leads (card.py)
     {"XtraFollow", {PERSISTENT, BOOL, "0"}},        // xtra-se: "Xtra" personality = Aggressive + 1.0 s highway gap + Standard smoothness.    // haupload-se: also copy qcamera.ts (low-res road video, ~2 MB/min). Default OFF.
     {"NavigationSE", {PERSISTENT, BOOL, "1"}},      // navse: Mapbox turn-by-turn + phone destination page. Default ON (idle without a destination).
     {"NavSpeedControl", {PERSISTENT, BOOL, "1"}},   // navse: slow for route turns/roundabouts (reduce-only, needs AutoSpeedReduce != Off). Default ON.

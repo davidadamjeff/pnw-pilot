@@ -62,6 +62,8 @@ MARKERS = {
   "selfdrive/ui/soundd.py": ["def soft_chime", "SoftChimes"],
   "selfdrive/ui/onroad/quick_bar.py": ["class QuickBar", "OnroadCycleRequested", "VtscMapCurves", "DisableVtscVision", "TeslaRadarSE"],
   "selfdrive/car/card.py": ["def radar_se_wanted", "_radar_se_frame"],
+  "system/mapd/coverage.py": ["def country_at", "def region_name_for_gps", "euonly-se"],
+  "system/mapd/europe_countries.json": ["\"DE\""],
   "selfdrive/controls/radard.py": ["def radar_fallback_reasons", "lead_tracks = {} if self.vision_only"],
   "selfdrive/selfdrived/selfdrived.py": ["radarse: with the opted-in Tesla radar"],
   "selfdrive/ui/ui_state.py": ["self.screen_dark", "ui_state.screen_dark"],

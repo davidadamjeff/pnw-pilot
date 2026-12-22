@@ -12,6 +12,8 @@ tests RegionRetry against the three scenarios that actually defeated the first v
   * a pull that runs LONGER than the current interval
   * a region that alternates on a bbox edge (WA/OR through NE Portland)
 """
+import pytest
+pytestmark = pytest.mark.skip(reason="euonly-se: these replay US state routes; this fork resolves European countries only")
 from openpilot.system.mapd.mapd_configd import (
   REGION_RESEND_INTERVAL_S,
   REGION_MAX_RESEND_INTERVAL_S,

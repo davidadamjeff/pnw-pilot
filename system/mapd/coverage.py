@@ -25,6 +25,7 @@ separate sub-tables and a US state is always preferred when a point falls in bot
 """
 from __future__ import annotations
 
+import math
 import json
 import os
 
@@ -61,6 +62,53 @@ def _bbox_area(bbox: list) -> float:
   return lon_span * (max_lat - min_lat)
 
 
+_COUNTRIES = None
+
+
+def _countries() -> dict:
+  """euonly-se: Natural Earth 1:50m country outlines for Europe (europe_countries.json, rounded to 0.01 deg), with a
+  bbox per ring for a cheap pre-check. {} if the file is missing."""
+  global _COUNTRIES
+  if _COUNTRIES is None:
+    try:
+      import json, os
+      with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "europe_countries.json")) as f:
+        raw = json.load(f)
+      _COUNTRIES = {}
+      for code, e in raw.items():
+        rings = []
+        for r in e.get("rings", []):
+          xs, ys = [p[0] for p in r], [p[1] for p in r]
+          rings.append((min(xs), min(ys), max(xs), max(ys), r))
+        _COUNTRIES[code] = rings
+    except Exception:
+      _COUNTRIES = {}
+  return _COUNTRIES
+
+
+def _in_ring(lat: float, lon: float, ring) -> bool:
+  inside = False
+  j = len(ring) - 1
+  for i in range(len(ring)):
+    xi, yi = ring[i]
+    xj, yj = ring[j]
+    if (yi > lat) != (yj > lat) and lon < (xj - xi) * (lat - yi) / (yj - yi) + xi:
+      inside = not inside
+    j = i
+  return inside
+
+
+def country_at(lat: float | None, lon: float | None) -> str | None:
+  """euonly-se: ISO code of the European country whose outline contains (lat, lon), or None."""
+  if lat is None or lon is None:
+    return None
+  for code, rings in _countries().items():
+    for x0, y0, x1, y1, r in rings:
+      if x0 <= lon <= x1 and y0 <= lat <= y1 and _in_ring(lat, lon, r):
+        return code
+  return None
+
+
 def _locate(lat: float | None, lon: float | None) -> tuple[str | None, bool]:
   """(code, is_us_state) for the region covering (lat, lon), or (None, False). US state is preferred
   over a nation when a point falls in both (states are the granular download); ties within a table
@@ -74,16 +122,13 @@ def _locate(lat: float | None, lon: float | None) -> tuple[str | None, bool]:
   if lat is None or lon is None:
     return None, False
   reg = _regions()
-  # smallest-area US state first (states overlap less; pick the tightest box)
-  best, best_area = None, None
-  for code, e in reg.get("states", {}).items():
-    b = e.get("bbox")
-    if b and _in_bbox(lat, lon, b):
-      area = _bbox_area(b)
-      if best_area is None or area < best_area:
-        best, best_area = code, area
-  if best is not None:
-    return best, True
+  # euonly-se: a real country outline first; the bbox search below only for points outside every outline (coast,
+  # ferries, tiny states missing at this scale)
+  c = country_at(lat, lon)
+  if c and c in reg.get("nations", {}):
+    return c, False
+  # euonly-se: the driver only drives in Europe -- the US state table is not used (a European code like "DE" was
+  # resolved as the US state Delaware first).
   # No US state covers it -> fall back to a nation (e.g. BC -> "CA" = Canada). Pick the tightest box.
   # EXCLUDE the "US" nation here: US coverage IS the 50 state boxes, so a point not in any state box
   # is not really in the US — and the US national box spuriously overflows north into southern Canada
@@ -96,7 +141,9 @@ def _locate(lat: float | None, lon: float | None) -> tuple[str | None, bool]:
       continue
     b = e.get("bbox")
     if b and _in_bbox(lat, lon, b):
-      area = _bbox_area(b)
+      # euonly-se: nearest bbox centre wins (smallest-area put southern Germany in Austria's box)
+      clat, clon = (b[1] + b[3]) / 2.0, (b[0] + b[2]) / 2.0
+      area = (lat - clat) ** 2 + ((lon - clon) * math.cos(math.radians(lat))) ** 2
       if best_area is None or area < best_area:
         best, best_area = code, area
   return best, False
@@ -135,7 +182,7 @@ def region_full_name(code: str | None) -> str:
   if not code:
     return ""
   reg = _regions()
-  return (reg.get("states", {}).get(code) or reg.get("nations", {}).get(code) or {}).get("full_name", code)
+  return (reg.get("nations", {}).get(code) or {}).get("full_name", code)   # euonly-se
 
 
 def region_bbox(code: str | None, is_us_state: bool | None = None) -> list[float] | None:
