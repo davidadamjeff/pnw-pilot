@@ -28,11 +28,11 @@ NO_LANE = 1.5               # m: less than this = no lane on that side
 # how far the BODY edge ends up outside the line (Model S: body half 0.98 m, tyre centre ~0.83 m, tyre ~0.25 m wide).
 #   0 = "Innanför": wheels just inside the line   1 = "På linjen": wheels on the line   2 = "Över": wheels just over it
 POS_BODY_OUT = (-0.05, 0.15, 0.32)
-# rgfixed-se (driver 2026-12-22): the three positions are FIXED offsets from the lane centre, as a lane offset, not a
-# target re-computed from the seen lane lines every tick (which made the car chase the line). Values = the formula
-# above for a 3.5 m German lane: 0.5*3.5 - 0.98 + POS_BODY_OUT.
+# rglatch-se (driver 2026-12-22): the offset is worked out ONCE from the lane width seen when the choice is made
+# (tap, auto-pick or a new position), then held as a fixed lane offset -- it does not chase the line afterwards.
+# POS_OFFSET is the fallback when no lane width is seen at that moment (= the formula for a 3.5 m lane).
 POS_OFFSET = (0.70, 0.90, 1.10)
-POS_NAMES = ("70 cm", "90 cm", "110 cm")   # rgfixed-se: how far the car moves sideways
+POS_NAMES = ("Innanför", "På linjen", "Över")
 POS_DEFAULT = 1
 CAR_HALF_WIDTH = 0.98       # m, Model S body
 MAX_OFFSET = 1.3            # m, never further than this from the lane centre
@@ -65,6 +65,7 @@ class Rettungsgasse:
     self.limit = OFFSET_M               # kept for the status/UI
     self.pos = POS_DEFAULT              # rgpos-se: 0 inside / 1 on / 2 over the line (RgPos)
     self.no_auto = False                # rgpos-se: reopened by the driver -> wait for a tap, no auto-pick
+    self._latch = None                  # rglatch-se: (side, pos, from_width) the held offset was computed for
 
   def update(self, enabled: bool, v_ego: float, lead_d, left_room, right_room, choice, now: float,
              dt: float, line_limit: float = 2.0, side_dist: tuple = (5.0, 5.0), lane_width=None) -> float:
@@ -99,11 +100,19 @@ class Rettungsgasse:
         elif self.state == "suggest" and self.sug is not None and not self.no_auto and now - self.since >= AUTO_S:
           self.state, self.side = "active", self.sug
     target = 0.0
+    if self.state != "active":
+      self._latch = None
     self.limit = max(0.0, float(line_limit))
     if self.state == "active" and self.side is not None:
-      # rgfixed-se: a fixed lane offset per position; lane lines / width no longer move the target
+      # rglatch-se: compute once from the lane width of that moment, then hold
       p = self.pos if self.pos in (0, 1, 2) else POS_DEFAULT
-      self.want = float(np.clip(POS_OFFSET[p], 0.0, MAX_OFFSET))
+      lw = float(lane_width) if lane_width is not None else None
+      have_w = lw is not None and 2.5 < lw < 5.0
+      lt = self._latch
+      if lt is None or lt[0] != self.side or lt[1] != p or (not lt[2] and have_w):
+        w = (0.5 * lw - CAR_HALF_WIDTH + POS_BODY_OUT[p]) if have_w else POS_OFFSET[p]
+        self.want = float(np.clip(w, 0.0, MAX_OFFSET))
+        self._latch = (self.side, p, have_w)
       self.limit = self.want
       m = self.want
       target = -m if self.side == "L" else m

@@ -228,9 +228,38 @@ def get_RadarState_from_vision(lead_msg: capnp._DynamicStructReader, v_ego: floa
   }
 
 
+INPATH_LAT_M = 1.0        # inpathradar-se: radar track within this of the driving path = in our lane
+INPATH_MIN_CNT = 10       # radar updates (~0.5 s) before a track may override the camera
+INPATH_MIN_V = 3.0        # m/s: moving objects only (bridges / signs are static)
+INPATH_CLOSER_M = 3.0     # must be at least this much closer than the camera's lead
+
+
+def inpath_radar_track(tracks: dict[int, Track], v_ego: float, path, beyond_d: float):
+  """inpathradar-se (driver 2026-12-22, A7 14:28:49-56: 'it felt like it wanted to accelerate into the car ahead').
+  The camera put the lead 10 m too far (38-43 m) while the radar tracked it straight ahead at 28 -> 12 m, braking;
+  match_vision_to_track's distance check then rejected the radar and the planner followed the camera's distance
+  for 8 s until the driver braked hard. Returns the closest moving, established radar track within INPATH_LAT_M of
+  the model's driving path and closer than beyond_d - INPATH_CLOSER_M, or None. path = (x[], y[]) model frame
+  (+y right); radar yRel is +left."""
+  if path is None:
+    return None
+  px, py = path
+  if len(px) < 2:
+    return None
+  best = None
+  for c in tracks.values():
+    if not (0.75 < c.dRel < beyond_d - INPATH_CLOSER_M) or c.cnt < INPATH_MIN_CNT or c.vLead < INPATH_MIN_V:
+      continue
+    if abs(-c.yRel - float(np.interp(c.dRel, px, py))) > INPATH_LAT_M:
+      continue
+    if best is None or c.dRel < best.dRel:
+      best = c
+  return best
+
+
 def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capnp._DynamicStructReader,
              model_v_ego: float, lead_prob: float, low_speed_override: bool = True,
-             vision_filter: "VisionLeadFilter | None" = None) -> dict[str, Any]:
+             vision_filter: "VisionLeadFilter | None" = None, path=None) -> dict[str, Any]:
   # Determine leads, this is where the essential logic happens
   if len(tracks) > 0 and ready and lead_prob > .5:
     track = match_vision_to_track(v_ego, lead_msg, tracks)
@@ -244,6 +273,15 @@ def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capn
   elif (track is None) and ready and (lead_prob > .5):
     lead_dict = get_RadarState_from_vision(lead_msg, v_ego, model_v_ego, lead_prob, vision_filter)
     vision_lead_active = True
+  if lead_dict['status'] and path is not None and ready:
+    # inpathradar-se: a closer moving radar car in our path beats the camera's (or a farther matched) lead
+    try:
+      c = inpath_radar_track(tracks, v_ego, path, float(lead_dict['dRel']))
+    except Exception:
+      c = None
+    if c is not None:
+      lead_dict = c.get_RadarState(lead_prob)
+      vision_lead_active = False
   if vision_filter is not None and not vision_lead_active:
     # radarless2pnw: this slot isn't being supplied by the vision-only path this tick (radar took
     # over, or there's no lead at all) -- reset so stale filter state can't leak into a future lead.
@@ -353,9 +391,14 @@ class RadarD:
         else:
           self.lead_prob_filters[i].update(lead_prob)
 
+      try:                                       # inpathradar-se: the model's driving path
+        pos = sm['modelV2'].position
+        path = (list(pos.x), list(pos.y))
+      except Exception:
+        path = None
       self.radar_state.leadOne = get_lead(self.v_ego, self.ready, lead_tracks, leads_v3[0], model_v_ego,
                                            self.lead_prob_filters[0].x, low_speed_override=True,
-                                           vision_filter=self.vision_lead_filters[0])
+                                           vision_filter=self.vision_lead_filters[0], path=path)
       self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, lead_tracks, leads_v3[1], model_v_ego,
                                            self.lead_prob_filters[1].x, low_speed_override=False,
                                            vision_filter=self.vision_lead_filters[1])

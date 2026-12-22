@@ -101,16 +101,24 @@ def _active(rg, side="L"):
   return t
 
 
-def test_rgpos_fixed_offsets():
+def test_rglatch_from_the_width_at_the_tap_then_held():
   from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse
-  for pos, expect in ((0, 0.70), (1, 0.90), (2, 1.10)):
+  for pos, body in ((0, -0.05), (1, 0.15), (2, 0.32)):
     rg = Rettungsgasse()
     rg.pos = pos
     t = _active(rg, "L")
+    t += 0.1
+    rg.update(True, 0.0, None, 1.0, 3.0, None, t, 0.1, lane_width=3.3)           # width at the moment of choice
     for _ in range(300):
       t += 0.1
-      off = rg.update(True, 0.0, None, 1.0, 3.0, None, t, 0.1, lane_width=3.0 + 0.002 * (t % 300))   # width ignored
-    assert abs(off + expect) < 1e-6
+      off = rg.update(True, 0.0, None, 1.0, 3.0, None, t, 0.1, lane_width=3.3 + 0.3 * ((t * 7) % 1))   # noisy later
+    assert abs(off + (0.5 * 3.3 - 0.98 + body)) < 1e-6
+  rg = Rettungsgasse()
+  t = _active(rg, "L")
+  for _ in range(300):
+    t += 0.1
+    off = rg.update(True, 0.0, None, 1.0, 3.0, None, t, 0.1)                       # no width seen: 3.5 m fallback
+  assert abs(off + 0.90) < 1e-6
 
 
 def test_rgpos_dismiss_then_reopen_waits_for_tap():
