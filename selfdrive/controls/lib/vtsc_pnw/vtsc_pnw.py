@@ -23,6 +23,51 @@ def v_safe(curvature: float, a_lat: float = C.A_LAT_TARGET) -> float:
   return math.sqrt(a_lat / curvature)
 
 
+# latprofile-se (driver 2026-12-22, curve log of 22 curves he drove himself): the sideways accel he accepts falls
+# with speed -- 2-3 m/s^2 in tight curves at ~40 km/h, ~1.5-2 at 60-75, 1.0-1.4 above 100 -- while one fixed
+# A_LAT_TARGET (2.2) made the camera ~6 km/h (wide curves 10-20) faster than him. The curve speed is now the speed at
+# which v^2*k equals the accel he accepts AT that speed. Used for the camera curve and to rescale the map's.
+LAT_PROFILE_V = (40.0 / 3.6, 70.0 / 3.6, 110.0 / 3.6)
+LAT_PROFILE_A = (2.5, 1.8, 1.5)   # 110+: 1.5 not 1.3 -- no log of him limited by a wide curve at speed yet
+LAT_PROFILE_REF = 2.2              # the Tesla SE profile's A_LAT_TARGET: another car's tune scales the table
+
+
+def lat_profile(v: float, scale: float = 1.0) -> float:
+  """Accepted lateral accel (m/s^2) at speed v (m/s), linear between the table points, flat outside."""
+  vs, as_ = LAT_PROFILE_V, LAT_PROFILE_A
+  if v <= vs[0]:
+    return scale * as_[0]
+  for i in range(1, len(vs)):
+    if v <= vs[i]:
+      f = (v - vs[i - 1]) / (vs[i] - vs[i - 1])
+      return scale * (as_[i - 1] + f * (as_[i] - as_[i - 1]))
+  return scale * as_[-1]
+
+
+def v_safe_profile(curvature: float, scale: float = 1.0) -> float:
+  """Curve speed (m/s) where v^2 * curvature = lat_profile(v); inf on a straight road. v^2*k rises and the profile
+  falls with v, so there is exactly one crossing -> bisection."""
+  if not math.isfinite(curvature) or curvature <= C.MIN_CURVATURE:
+    return float('inf')
+  lo, hi = 0.0, 80.0
+  if hi * hi * curvature <= lat_profile(hi, scale):
+    return float('inf')
+  for _ in range(40):
+    mid = 0.5 * (lo + hi)
+    if mid * mid * curvature < lat_profile(mid, scale):
+      lo = mid
+    else:
+      hi = mid
+  return lo
+
+
+def rescale_curve_speed(v_old: float, a_old: float, scale: float = 1.0) -> float:
+  """A curve speed computed with one fixed lateral accel a_old, re-derived with the speed profile."""
+  if not (math.isfinite(v_old) and v_old > 0.0):
+    return v_old
+  return v_safe_profile(a_old / (v_old * v_old), scale)
+
+
 def curve_speed_target(curvatures, distances, v_cruise: float,
                        a_lat: float = C.A_LAT_TARGET, a_decel: float = C.A_DECEL,
                        v_min: float = C.V_MIN, min_dist: float = 0.0) -> float:

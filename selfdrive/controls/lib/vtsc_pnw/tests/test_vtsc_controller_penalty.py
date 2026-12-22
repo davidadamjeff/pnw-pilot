@@ -298,3 +298,11 @@ def test_rain_lowers_freeway_floor_below_limit():
   assert abs(dry - 29.06) < 1e-6                          # dry Tesla floor = the posted limit
   assert abs((dry - wet) - 5.0 * MPH) < 1e-6             # heavy rain lowers the floor by 5 mph
   assert wet < 29.06                                     # ... so the car may now trim below the limit
+
+
+@pytest.fixture(autouse=True)
+def _fixed_lat_accel(monkeypatch):
+  """latprofile-se: these tests pin the curve-cap mechanics on the fixed A_LAT_TARGET; the speed-dependent profile
+  has its own tests (test_latprofile_se.py)."""
+  from openpilot.selfdrive.controls.lib.vtsc_pnw import vtsc_controller as _VC
+  monkeypatch.setattr(_VC, "LAT_PROFILE_ON", False)

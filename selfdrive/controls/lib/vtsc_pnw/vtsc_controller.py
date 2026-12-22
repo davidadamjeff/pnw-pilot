@@ -34,7 +34,8 @@ from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_pnw import (
   polyline_curvature,
   model_curve_state, brake_cap_for_apex, apply_limits,
   most_binding_map_curve, twisty_section_cap, required_decel,   # sharpcurve2pnw
-  apex_turn_direction)                                          # descentcurve2pnw
+  apex_turn_direction,                                          # descentcurve2pnw
+  v_safe_profile, rescale_curve_speed, LAT_PROFILE_REF)         # latprofile-se
 from openpilot.selfdrive.controls.lib.ces_pnw import ces_pnw_constants as CES
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle   # curveslow-lightning
 
@@ -67,6 +68,8 @@ def _fin(x, nd: int, default: float = 0.0) -> float:
     return default
   return round(v, nd) if math.isfinite(v) else default
 
+
+LAT_PROFILE_ON = True   # latprofile-se: camera + map curve speeds from the driver's speed-dependent lateral accel
 
 class VTSCController:
   def __init__(self, CP, params=None):
@@ -399,6 +402,9 @@ class VTSCController:
         self._fold_err_t = now
         self._fold_err_n = 0
       return k_apex, d_apex, v_curve, False
+    if LAT_PROFILE_ON and not floored and 0.0 < mv < v_cruise_set:   # latprofile-se: same profile for the map curve
+      mv = min(rescale_curve_speed(mv, self.tune['A_LAT_TARGET'], self.tune['A_LAT_TARGET'] / LAT_PROFILE_REF),
+               v_cruise_set)                       # (not a floored target: that one is a fixed minimum slowdown)
     self._tele_map_raw, self._tele_map_eff, self._tele_map_d = mv_raw, mv, md
     self._tele_map_floored = bool(floored)
     if self._cam_veto(mv, md, v_ego, v_curve):                     # camveto-se: the curve is on another road
@@ -600,6 +606,8 @@ class VTSCController:
       self._tele_mapk_v = float(mapk_v) if math.isfinite(mapk_v) else 0.0
 
     k_apex, d_apex, v_curve = model_curve_state(model, v_cruise, self.tune['A_LAT_TARGET'])
+    if LAT_PROFILE_ON and k_apex > C.MIN_CURVATURE:   # latprofile-se: the driver's speed-dependent sideways accel
+      v_curve = v_safe_profile(k_apex, self.tune['A_LAT_TARGET'] / LAT_PROFILE_REF)
     if self._vision_off:                       # curvesplit-se: as on a straight road -- only the map fold can cap
       k_apex, d_apex, v_curve = 0.0, -1.0, float('inf')
     # vision's own verdict, BEFORE any map fold -- the "independent safety net" claim is only

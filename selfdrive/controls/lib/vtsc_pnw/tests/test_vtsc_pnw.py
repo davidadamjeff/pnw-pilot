@@ -871,3 +871,11 @@ def test_curvealways_runs_with_ces_off_on_its_own_tune():
   c._last_t = time.monotonic() - 0.05
   c.cap({'modelV2': _fake_model(TERW_KAPPA, 50.0, 28.0)}, V70, 28.0)
   assert c.msg["enabled"] and c.tune == C.SE_PROFILE
+
+
+@pytest.fixture(autouse=True)
+def _fixed_lat_accel(monkeypatch):
+  """latprofile-se: these tests pin the curve-cap mechanics on the fixed A_LAT_TARGET; the speed-dependent profile
+  has its own tests (test_latprofile_se.py)."""
+  from openpilot.selfdrive.controls.lib.vtsc_pnw import vtsc_controller as _VC
+  monkeypatch.setattr(_VC, "LAT_PROFILE_ON", False)
