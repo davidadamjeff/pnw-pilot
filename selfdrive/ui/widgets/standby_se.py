@@ -93,13 +93,31 @@ class StandbyInfo(Widget):
   def __init__(self):
     super().__init__()
     self.params = Params()
-    self._reset_btn = Button(lambda: "Nollställ kalibrering", self._reset_prompt, button_style=ButtonStyle.NORMAL)
+    self._reset_btn = Button(lambda: "Nollställ kalibr.", self._reset_prompt, button_style=ButtonStyle.NORMAL)
     self._cancel_btn = Button(lambda: "Avbryt", self._cancel_prompt, button_style=ButtonStyle.NORMAL)  # navcancel-se
+    self._awake_btn = Button(self._awake_label, self._toggle_awake, button_style=ButtonStyle.NORMAL)  # keepawake-se
     self._last = 0.0
     self._link = ""
     self._dest = ""
     self._calib = ""
     self._calib_color = DIM
+
+  # ---- keepawake-se: keep the screen on (offroad it sleeps 30 s after the last touch) ---------------
+  KEEP_AWAKE_S = 60 * 60
+
+  @staticmethod
+  def _awake_left() -> float:
+    from openpilot.selfdrive.ui.ui_state import device
+    return max(0.0, device.keep_awake_until - time.monotonic())
+
+  def _awake_label(self) -> str:
+    left = self._awake_left()
+    return f"Vaken {int(math.ceil(left / 60))} min · av" if left > 0 else "Håll skärmen vaken"
+
+  def _toggle_awake(self):
+    from openpilot.selfdrive.ui.ui_state import device
+    device.keep_awake_until = 0.0 if self._awake_left() > 0 else time.monotonic() + self.KEEP_AWAKE_S
+    cloudlog.event("keepawake_se", on=device.keep_awake_until > 0)
 
   # ---- data (refreshed every 3 s; the screen redraws far more often) ------------------------------
   def _refresh(self):
@@ -192,4 +210,6 @@ class StandbyInfo(Widget):
     _text(med, "KALIBRERING", x, cal.y + 34, 36, DIM)
     cs = _fit(med, self._calib, 40, w, 30)
     _text(med, self._calib, x, cal.y + 90, cs, self._calib_color)
-    self._reset_btn.render(rl.Rectangle(x, cal.y + cal.height - 40 - 150, w, 150))
+    bw = (w - 30) / 2
+    self._awake_btn.render(rl.Rectangle(x, cal.y + cal.height - 40 - 150, bw, 150))
+    self._reset_btn.render(rl.Rectangle(x + bw + 30, cal.y + cal.height - 40 - 150, bw, 150))

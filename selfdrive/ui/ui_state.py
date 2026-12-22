@@ -231,6 +231,7 @@ class Device:
     self._interactive_timeout_callbacks: list[Callable] = []
     self._prev_timed_out = False
     self._awake: bool = True
+    self.keep_awake_until: float = 0.0   # keepawake-se: monotonic time; the home-screen button keeps the screen on
 
     self._offroad_brightness: int = BACKLIGHT_OFFROAD
     self._last_brightness: int = 0
@@ -311,7 +312,7 @@ class Device:
         callback()
     self._prev_timed_out = interaction_timeout
 
-    self._set_awake(ui_state.ignition or not interaction_timeout or PC)
+    self._set_awake(ui_state.ignition or not interaction_timeout or PC or time.monotonic() < self.keep_awake_until)
 
   def _set_awake(self, on: bool):
     if on != self._awake:
