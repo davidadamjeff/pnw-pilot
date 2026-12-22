@@ -45,7 +45,6 @@ MARKERS = {
   "selfdrive/navse/route.py": ["class Route", "class Tracker", "def maneuver_target_speed"],
   "selfdrive/navse/web.py": ["def _authed", "store.web_token()", "/api/settings", "SETTINGS_PAGE"],
   "selfdrive/navse/settings_web.py": ["def parse_toggles", "def set_setting", "HIDDEN"],
-  "selfdrive/ui/layouts/settings/toggles.py": ["class GroupHeader", "grouped_items(self._toggles"],
   "selfdrive/controls/lib/desire_helper.py": ["def nav_desire_for", "nav_turn"],
   "selfdrive/ui/onroad/augmented_road_view.py": ["NavSECard"],
   "system/manager/process_config.py": ['"navd_se"', '"navweb_se"'],
@@ -62,7 +61,7 @@ MARKERS = {
   "selfdrive/controls/lib/longitudinal_planner.py": ["self.lc_guard.update(", "overtake_floor(lead_plan", "self.mpc.update(radar_plan", "XtraFollow", "xtra=xtra", "lane_change_t_follow(", "chase_accel_cap(", "soft_approach_floor(", "lane_change_roll_floor(", "match_speed_floor("],
   "selfdrive/selfdrived/selfdrived.py": ["XtraFollow", 'pers = "xtra"'],
   "common/params_keys.h": ['"DisableVtsc"', '"PoliceReports"', '"AccidentReports"', '"HazardReports"', '"RoadClosureReports"', '"NavigationSE"', '"NavStateSE"', '"NavTurnDesires"', '"XtraFollow"'],
-  "selfdrive/ui/layouts/settings/toggles.py": ['"PoliceReports": (', '"HazardReports": (', "usage_summary", 'tr("Xtra")', "def _personality_button", '"UltrasonicAssist": ('],
+  "selfdrive/ui/layouts/settings/toggles.py": ['"PoliceReports": (', '"HazardReports": (', "usage_summary", 'tr("Xtra")', "def _personality_button", '"UltrasonicAssist": (', "class GroupHeader", "grouped_items(self._toggles"],
   ".gitmodules": ["https://github.com/dirkpetersen/pnw-panda.git", "https://github.com/dirkpetersen/pnw-opendbc.git"],
 }
 for f, needles in MARKERS.items():
