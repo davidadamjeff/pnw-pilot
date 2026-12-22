@@ -15,10 +15,10 @@ STRAIGHT_Y = [0.0] * len(STRAIGHT_X)
 
 
 def test_frame_heading_north_and_east():
-  f, l = to_car_frame(LAT0, LON0, 0.0, LAT0 + 100 * M_LAT, LON0 - 5 * M_LON)
-  assert abs(f - 100) < 0.5 and abs(l - 5) < 0.5          # 5 m west = left when heading north
-  f, l = to_car_frame(LAT0, LON0, 90.0, LAT0 + 5 * M_LAT, LON0 + 100 * M_LON)
-  assert abs(f - 100) < 0.5 and abs(l - 5) < 0.5          # 5 m north = left when heading east
+  f, r = to_car_frame(LAT0, LON0, 0.0, LAT0 + 100 * M_LAT, LON0 - 5 * M_LON)
+  assert abs(f - 100) < 0.5 and abs(r + 5) < 0.5          # 5 m west = left (negative y) when heading north
+  f, r = to_car_frame(LAT0, LON0, 90.0, LAT0 - 5 * M_LAT, LON0 + 100 * M_LON)
+  assert abs(f - 100) < 0.5 and abs(r - 5) < 0.5          # 5 m south = right (positive y) when heading east
   f, _ = to_car_frame(LAT0, LON0, 0.0, LAT0 + 100 * M_LAT, LON0, adv_m=30.0)
   assert abs(f - 70) < 0.5
 
@@ -27,14 +27,14 @@ def test_exit_veering_right_off_straight_path():
   # heading north on a straight path; the map follows an exit that leaves to the right from 40 m (curving away)
   pts = [pt(n, 0.0, 33.0) for n in (20, 30, 40)] + [pt(40 + s, 0.002 * s * s * 10, 18.0) for s in (20, 40, 60, 80)]
   r = map_path_match(pts, LAT0, LON0, 0.0, 0.0, STRAIGHT_X, STRAIGHT_Y)
-  assert r["verdict"] == "off" and r["apex_off"] < -5 and r["apex_v"] == 18.0
+  assert r["verdict"] == "off" and r["apex_off"] > 5 and r["apex_v"] == 18.0     # right of the path = +y
 
 
 def test_real_curve_on_the_bending_path():
-  # the road (and the model path) bend left with radius 300 m; the map points sit on that arc
+  # the road (and the model path) bend left with radius 300 m; the map points sit on that arc (left = -y)
   R = 300.0
   xs = [R * math.sin(s / R) for s in range(0, 181, 10)]
-  ys = [R * (1 - math.cos(s / R)) for s in range(0, 181, 10)]
+  ys = [-R * (1 - math.cos(s / R)) for s in range(0, 181, 10)]
   pts = [pt(R * math.sin(s / R), -R * (1 - math.cos(s / R)), 25.0) for s in range(20, 161, 20)]
   r = map_path_match(pts, LAT0, LON0, 0.0, 0.0, xs, ys)
   assert r["verdict"] == "on" and r["max_off"] < 1.0

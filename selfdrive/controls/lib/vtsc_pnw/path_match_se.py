@@ -16,14 +16,14 @@ TOL_PER_M = 0.04      # ... + 4 cm per metre (~2.3 deg bearing error)
 
 
 def to_car_frame(lat0, lon0, brg_deg, lat, lon, adv_m=0.0):
-  """(forward, left) metres of (lat, lon) from (lat0, lon0) heading brg_deg (clockwise from north), with the car
+  """(forward, right) metres of (lat, lon) from (lat0, lon0) heading brg_deg (clockwise from north), with the car
   advanced adv_m along its heading (GPS fix age * speed)."""
   dn = math.radians(lat - lat0) * _R
   de = math.radians(lon - lon0) * _R * math.cos(math.radians(lat0))
   b = math.radians(brg_deg)
   fwd = dn * math.cos(b) + de * math.sin(b) - adv_m
-  left = dn * math.sin(b) - de * math.cos(b)
-  return fwd, left
+  right = de * math.cos(b) - dn * math.sin(b)   # openpilot device frame: y is RIGHT (z down)
+  return fwd, right
 
 
 def _interp(x, xs, ys):
@@ -39,19 +39,19 @@ def _interp(x, xs, ys):
 
 def map_path_match(points, lat0, lon0, brg_deg, adv_m, path_x, path_y):
   """Summary dict of how far the map points within the model path's reach lie from that path, or None when there
-  is nothing to compare. points: [{latitude, longitude, velocity}]; path_x/path_y: modelV2.position (y left)."""
+  is nothing to compare. points: [{latitude, longitude, velocity}]; path_x/path_y: modelV2.position (device frame: x forward, y RIGHT)."""
   if lat0 is None or lon0 is None or brg_deg is None or not points or len(path_x) < 2:
     return None
   x_end = min(float(path_x[-1]), X_MAX)
   rows = []
   for p in points:
     try:
-      fwd, left = to_car_frame(lat0, lon0, brg_deg, float(p["latitude"]), float(p["longitude"]), adv_m)
+      fwd, right = to_car_frame(lat0, lon0, brg_deg, float(p["latitude"]), float(p["longitude"]), adv_m)
       v = float(p.get("velocity", 0.0))
     except (KeyError, TypeError, ValueError):
       continue
     if X_MIN < fwd <= x_end:
-      rows.append((fwd, left - _interp(fwd, path_x, path_y), v))
+      rows.append((fwd, right - _interp(fwd, path_x, path_y), v))
   if not rows:
     return {"n": 0, "path_end": round(x_end, 1)}
   off = [r for r in rows if abs(r[1]) > TOL_BASE + TOL_PER_M * r[0]]
