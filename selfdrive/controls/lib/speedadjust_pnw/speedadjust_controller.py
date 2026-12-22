@@ -148,7 +148,8 @@ NAV_STALE_S = 3.0      # ignore a NavStateSE older than this
 NAV_LOOK_M = 1500.0    # only maneuvers this close are considered
 
 # police
-POLICE_MARGIN = 5.0 * MPH_TO_MS          # target = posted limit + 5 mph
+POLICE_MARGIN = 5.0 / 3.6                # target = posted limit + 5 km/h (driver 2026-12-22, was + 5 mph)
+CAM_MARGIN = 5.0 / 3.6                   # speed camera: posted limit + 5 km/h (driver 2026-12-22, was the limit)
 POLICE_ENGAGE_S = 30.0                   # LATCH on once the report is <= ~30 s of driving ahead
 # NO no-limit fallback (driver directive 2026-07-15, city 15-mph hold): without a posted limit there is
 # no basis to pick a target — a guessed trim (old: anchor - 10 mph) capped the car to 15 mph in city
@@ -602,7 +603,7 @@ class SpeedAdjustController:
     if self._sl <= 0.0:
       return None                          # no posted limit -> no basis for a target
     self._cam_active_id = cid              # latched until this camera is passed
-    return self._sl
+    return self._sl + CAM_MARGIN
 
   def _read_inputs(self):
     try:

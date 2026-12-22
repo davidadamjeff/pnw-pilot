@@ -1,6 +1,7 @@
-"""speedcam-se: fixed speed camera slowdown (AutoSpeedReduce >= 1) -- ease to the posted limit, no margin."""
+"""speedcam-se: fixed speed camera slowdown (AutoSpeedReduce >= 1) -- ease to the posted limit + 5 km/h."""
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.tests.test_speedadjust import _ctrl, _cap, _settle
 KMH = 1 / 3.6
+CAM = 5 * KMH                     # posted limit + 5 km/h (driver 2026-12-22)
 L70, SET90, V90 = 70 * KMH, 90 * KMH, 90 * KMH
 
 
@@ -15,7 +16,7 @@ def _c(mode=1, cam=None, sl=L70):
 
 
 def test_camera_close_caps_to_limit():
-  assert abs(_settle(_c(cam=_cam(400)), SET90, V90) - L70) < 1e-6     # 400 m at 25 m/s = 16 s < 20 s
+  assert abs(_settle(_c(cam=_cam(400)), SET90, V90) - (L70 + CAM)) < 1e-6     # 400 m at 25 m/s = 16 s < 20 s
 
 
 def test_camera_far_no_action():
@@ -34,7 +35,7 @@ def test_camera_latch_holds_when_slowed_then_releases():
   c = _c(cam=_cam(400))
   _settle(c, SET90, V90)
   c._camera = _cam(450)                                               # slower now -> ttr grows, still latched
-  assert abs(_settle(c, SET90, 10.0) - L70) < 1e-6
+  assert abs(_settle(c, SET90, 10.0) - (L70 + CAM)) < 1e-6
   c._camera = None                                                    # passed
   _cap(c, SET90, L70)                                                 # starts the release debounce
   c._release_t -= 3.0                                                 # ...which is wall-clock; age it past RELEASE_S
