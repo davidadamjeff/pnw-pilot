@@ -71,3 +71,27 @@ def test_sideradar_live_state():
   assert s.live["cut"] is not None and abs(s.live["cut"][0] - 30.0) < 0.1
   s.update(t + 0.1, 30.0, [(9, 40.0, 3.6, 22.0, 0.0)], lines, probs, (False, 0, 0, -1), "start", "left")
   assert s.live["lc"] == (40.0, 22.0)
+
+
+def test_cutin2_bookmark_1508_earlier():
+  """15:08:01: right-lane car 30 m ahead, centre 1.9 m from our line, braking 126 -> 108 km/h, then ~1 m/s left."""
+  from openpilot.selfdrive.controls.lib.adjlane_shadow_se import AdjLaneShadow
+  import tempfile, os
+  s = AdjLaneShadow(path=os.path.join(tempfile.mkdtemp(), "a.jsonl"))
+  xs = [float(i) for i in range(0, 120, 10)]
+  lines = [(xs, [-5.4] * len(xs)), (xs, [-1.8] * len(xs)), (xs, [1.8] * len(xs)), (xs, [5.4] * len(xs))]
+  t, cut_at, risk_at = 0.0, None, None
+  for k in range(40):
+    t += 0.1
+    if k < 20:
+      to_line, vl, al = 1.9, 33.0 - 0.1 * k, -1.7      # braking in its lane
+    else:
+      to_line, vl, al = 1.9 - 0.1 * (k - 20), 30.0, 0.3   # 1 m/s toward us
+    y_model = 1.8 + to_line
+    s.update(t, 35.5, [(13, 32.0 - 0.15 * k, -y_model, vl, al)], lines, [0.9] * 4, (False, 0, 0, -1), "off", "none")
+    if risk_at is None and s.live["risk"]:
+      risk_at = t
+    if cut_at is None and s.live["cut"]:
+      cut_at = (t, to_line)
+  assert risk_at is not None and risk_at < 2.1
+  assert cut_at is not None and cut_at[1] > 1.0       # before it is within 1 m of the line (old rule: 0.4 m)

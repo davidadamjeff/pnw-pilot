@@ -763,3 +763,7 @@ def test_sideradar_lane_change_matches_the_target_lane():
   assert c is not None and -1.0 <= c < -0.3
   assert f({"t": now, "cut": None, "lc": [40.0, 33.0]}, 30.0, None, now) is None   # faster lane: free
   assert f({"t": now, "cut": None, "lc": [60.0, 29.0]}, 30.0, None, now) == 0.0     # a bit slower, far: no gas
+
+
+def test_cutin2_risk_means_no_gas():
+  assert PnwVehicle.side_radar_cap({"t": 1.0, "cut": None, "lc": None, "risk": [30.0, 30.0]}, 35.0, None, 1.0) == 0.0

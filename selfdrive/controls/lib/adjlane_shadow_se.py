@@ -27,6 +27,15 @@ LINE_PROB_MIN = 0.3
 CUTIN_D_MAX = 70.0          # m
 CUTIN_EDGE_M = 0.9          # m, a neighbour car this close to our lane line ...
 CUTIN_LATV = 0.35           # m/s ... and moving toward it this fast, or already over the line
+# cutin2-se (bookmark 15:08:01, 128 km/h): a right-lane car at 30 m moved left at ~1 m/s from 1.9 m (its centre to
+# our line); the 0.9 m rule fired only at 0.4 m, as it crossed. A faster sideways move counts from further out.
+CUTIN_EDGE_FAST_M = 1.6     # m
+CUTIN_LATV_FAST = 0.6       # m/s (sideways jitter p90 <= 0.2 m within 50 m)
+# ... and before that it braked 126 -> 108 km/h in its lane (behind a slower car) while we did 128: the classic
+# "about to pull out". A slower, braking neighbour car ahead -> no gas (risk only, no braking).
+RISK_D_MAX = 60.0           # m
+RISK_SLOWER = 1.5           # m/s slower than us
+RISK_DECEL = -0.8           # m/s^2 radar aLeadK
 CUTIN_FOLLOW_S = 6.0        # s to wait for the warned car to become the lead
 CUTIN_COOLDOWN_S = 8.0      # s, one warning per car
 LATV_WINDOW_S = 1.0         # s of history for the lateral speed
@@ -95,6 +104,7 @@ class AdjLaneShadow:
     recs = []
     seen = set()
     live_cut = None             # sideradar-se: (d, vL) of the nearest neighbour car moving into our lane now
+    live_risk = None            # cutin2-se: (d, vL) of the nearest slower, braking neighbour car ahead
     lanes: dict[str, list] = {"left": [], "right": [], "own": []}
     for tid, d, y_rel, v_lead, a_lead in tracks:
       if not (0.0 < d <= MAX_D) or not math.isfinite(v_lead) or v_lead < MIN_MOVING_V:
@@ -121,11 +131,15 @@ class AdjLaneShadow:
       latv = 0.0
       if len(h) >= 3 and h[-1][0] - h[0][0] > 0.5:
         latv = -(h[-1][1] - h[0][1]) / (h[-1][0] - h[0][0])        # + = moving toward our lane
-      if lane in ("left", "right") and d <= LIVE_D_MAX and edge < CUTIN_EDGE_M and latv > CUTIN_LATV:
+      moving_in = (edge < CUTIN_EDGE_M and latv > CUTIN_LATV) or (edge < CUTIN_EDGE_FAST_M and latv > CUTIN_LATV_FAST)
+      if lane in ("left", "right") and d <= LIVE_D_MAX and moving_in:
         if live_cut is None or d < live_cut[0]:
           live_cut = (d, v_lead)
+      if lane in ("left", "right") and d <= RISK_D_MAX and v_lead < v_ego - RISK_SLOWER and a_lead < RISK_DECEL:
+        if live_risk is None or d < live_risk[0]:
+          live_risk = (d, v_lead)
       if lane in ("left", "right") and d <= CUTIN_D_MAX and t - self.last_warn.get(tid, -1e9) > CUTIN_COOLDOWN_S:
-        if edge < CUTIN_EDGE_M and latv > CUTIN_LATV:
+        if moving_in:
           r = {"t": round(t, 2), "ev": "cutin", "id": tid, "side": lane, "d": round(d, 1), "edge": round(edge, 2),
                "latv": round(latv, 2), "vL": round(v_lead, 2), "aL": round(a_lead, 2), "v": round(v_ego, 2),
                "lead_d": round(lead[1], 1) if lead[0] else None, "lead_vL": round(lead[2], 2) if lead[0] else None}
@@ -160,7 +174,7 @@ class AdjLaneShadow:
       if near:
         c = min(near)
         live_lc = (c[0], c[1])
-    self.live = {"cut": live_cut, "lc": live_lc}
+    self.live = {"cut": live_cut, "lc": live_lc, "risk": live_risk}
 
     # lane change: the target lane's nearest car ahead
     if lc_state in ("pre", "start") and lc_dir in ("left", "right") and t - self.last_lc_t >= LC_PERIOD_S:

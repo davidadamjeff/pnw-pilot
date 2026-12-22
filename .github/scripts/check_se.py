@@ -65,7 +65,7 @@ MARKERS = {
   "selfdrive/controls/lib/vtsc_pnw/vtsc_pnw.py": ["min_raw_v", "def _behind", "behindmap-se"],
   "selfdrive/controls/lib/vtsc_pnw/vtsc_controller.py": ["def _curve_log", "cur_bearing=self._cur_bearing"],
   "selfdrive/controls/lib/desire_helper.py": ["auto_lc_rearm", "chainlc-se"],
-  "selfdrive/controls/lib/adjlane_shadow_se.py": ["self.live = ", "class AdjLaneShadow", "cutin_nowarn"],
+  "selfdrive/controls/lib/adjlane_shadow_se.py": ["CUTIN_EDGE_FAST_M", "live_risk", "self.live = ", "class AdjLaneShadow", "cutin_nowarn"],
   "selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py": ["stop_shift=0.0", "sh0 = float(stop_shift)"],
   "selfdrive/controls/lib/ussfront_se.py": ["class UssFrontLead", "USS_MAX_V"],
   "selfdrive/controls/lib/uss_pnw.py": ["\"fc\": r(USS_FRONT, 2)"],

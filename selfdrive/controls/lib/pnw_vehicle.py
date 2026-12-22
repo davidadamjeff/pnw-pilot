@@ -1205,6 +1205,8 @@ class PnwVehicle:
           room = d - (_SR_GAP_MIN + 1.0 * vl)
           need = (v_ego - vl) ** 2 / (2.0 * max(room, 5.0)) if vl < v_ego else 0.0
           caps.append(-min(max(need, _SR_CUT_COAST), _SR_MAX_DECEL))
+      if info.get("risk"):                             # cutin2-se: a slower, braking neighbour ahead: no gas
+        caps.append(0.0)
       lc = info.get("lc")
       if lc:
         d, vl = float(lc[0]), float(lc[1])
