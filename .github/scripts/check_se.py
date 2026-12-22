@@ -31,7 +31,7 @@ if subprocess.run(["bash", "-n", "launch_env.sh"]).returncode != 0:
 MARKERS = {
   "system/location_services/location_servicesd.py": ["class SpeedCameras", "class CameraRefresher", "def _line_camera", 'out["camera"]', "policebudget-se", "police_budget.DriveGate", "def _line_waze_other", 'out["waze"]', "enabled_types"],
   "system/location_services/police_budget.py": ["class DriveGate", "def record_use", "WAZE_TYPES", "def usage_summary"],
-  "selfdrive/ui/onroad/location_services_status.py": ["def _camera_line", "def _waze_line"],
+  "selfdrive/ui/onroad/location_services_status.py": ["def _compact_lines", "compactinfo-se"],
   "selfdrive/controls/lib/speedadjust_pnw/speedadjust_controller.py": ["def _camera_cap", "cc = self._camera_cap(v_ego)", "def _nav_cap", "nc = self._nav_cap(v_ego)"],
   "common/connect_backend.py": ['BACKEND_COMMA = "comma"', "BACKEND_COMMA)", "def with_pairing_host"],
   "launch_env.sh": ['"$CONNECT_BACKEND" = "4"', "https://api.commadotai.com"],
@@ -58,7 +58,7 @@ MARKERS = {
   "selfdrive/controls/controlsd.py": ["self.lc_lateral.update(", "self.lean_steer.update(", "self._uss_lean(", "self.curve_bias.update(", "DisableCurveLanePos", "self._rgasse_step(", "min_v=1.0 if rg_out"],
   "selfdrive/car/card.py": ["self._uss_step(can_list, CS)"],
   "selfdrive/controls/lib/rgasse_pnw.py": ["class Rettungsgasse", "def suggest_side"],
-  "selfdrive/ui/onroad/ces_status.py": ["self._curves_only_layout()"],
+  "selfdrive/ui/onroad/ces_status.py": ["self._curves_only_layout()", "compactinfo-se"],
   "selfdrive/ui/soundd.py": ["def soft_chime", "SoftChimes"],
   "selfdrive/ui/onroad/quick_bar.py": ["COL_TOP", "class QuickBar", "OnroadCycleRequested", "VtscMapCurves", "DisableVtscVision", "TeslaRadarSE"],
   "selfdrive/car/card.py": ["def radar_se_wanted", "_radar_se_frame"],

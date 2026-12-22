@@ -253,52 +253,58 @@ class LocationServicesStatusRenderer(Widget):
       indent = _CONT_INDENT
     return lines
 
+  # ---- compactinfo-se (driver 2026-12-22): only what is there, one short Swedish line each ---------------
+  def _km(self, dist_mi=None, dist_m=None):
+    m = dist_m if dist_m is not None else (None if dist_mi is None else dist_mi * 1609.344)
+    if m is None:
+      return ""
+    if not self._metric:
+      return self._dist_text(m / 1609.344)
+    return f"{m / 1000.0:.1f} km" if m >= 1000 else f"{int(round(m / 50.0) * 50)} m"
+
+  def _compact_lines(self):
+    out = []
+    p = self._st.get("police", {})
+    if p.get("state") == "alert":
+      txt = f"Polis  {self._km(dist_mi=p.get('dist_mi'))}"
+      a = p.get("last_seen_min")
+      if a is None:
+        a = p.get("age_min")
+      if a is not None:
+        txt += f"  ·  {int(a)} min"
+      if p.get("dir") == "opp":
+        txt += "  ·  mötande"
+      out.append((txt, _C.AMBER if p.get("tier") == "unconfirmed" else _C.ORANGE))
+    w = self._st.get("waze", {})
+    if w.get("state") == "ok":
+      label = {"ACCIDENT": "Olycka", "HAZARD": "Fara", "ROAD_CLOSED": "Avstängt", "JAM": "Kö"}.get(w.get("kind"),
+                                                                                                 w.get("label") or "Waze")
+      color = _C.RED if w.get("kind") == "ACCIDENT" else (_C.ORANGE if w.get("kind") == "ROAD_CLOSED" else _C.AMBER)
+      out.append((f"{label}  {self._km(dist_m=w.get('dist_m'))}", color))
+    c = self._st.get("camera", {})
+    if c.get("state") == "ok":
+      d = c.get("dist_m")
+      out.append((f"Fartkamera  {self._km(dist_m=d)}", _C.RED if (d is not None and d <= 300) else _C.ORANGE))
+    r = self._st.get("rest", {})
+    if r.get("state") == "ok":
+      out.append((f"Rastplats  {self._km(dist_mi=r.get('dist_mi'))}", _C.WHITE))
+    e = self._st.get("ev", {})
+    if e.get("state") == "ok":
+      out.append((f"Laddning  {self._km(dist_mi=e.get('dist_mi'))}", _C.GREEN))
+    return out
+
   def _build_layout(self):
-    """Assemble header + advisory lines, pixel-wrapped. Candidate order implements the width policy:
-    at each font size try the NARROW cap first (1.0x header) and only widen (1.25x, 1.5x) when the
-    wrapped box would exceed the vertical budget (_MAX_H_FRAC of the view) or an unbreakable word
-    overflows; step the font down only when even the widest cap can't fit. First candidate that fits
-    BOTH width and height wins; the final (widest, smallest-font) candidate is the fallback.
-    Returns (lines, fs, line_h, box_w, box_h)."""
-    freeway = bool(self._st.get("freeway"))
-    header = "HAPPENING AHEAD" if freeway else "NEARBY (3 MI)"
-    content = []
-    # policemiss2pnw: off a mapd "freeway" (every 2-lane highway) the daemon now publishes a police report
-    # while polling at highway speed. Show the line when there IS one; keep the surface-street box free of
-    # the "Police -" / reason line otherwise.
-    _pst = self._st.get("police", {}).get("state")
-    if _pst != "off" and (freeway or _pst == "alert"):        # wazetypes-se: "off" = Police toggle off
-      content.append((*self._police_line(), self.font))
-    wz = self._waze_line()                     # wazetypes-se
-    if wz is not None:
-      content.append((*wz, self.font))
-    cam = self._camera_line()                  # speedcam-se
-    if cam is not None:
-      content.append((*cam, self.font))
-    content.append((*self._rest_line(), self.font))
-    content.append((*self._ev_line(), self.font))
-
-    view_h = self._rect.height if (self._rect is not None and self._rect.height > 200) else 1080.0
-    max_h = view_h * _MAX_H_FRAC
-
-    result = None
-    for fs in _FS_STEPS:
-      for ratio in _WIDTH_RATIOS:
-        cap = measure_text_cached(self.font_bold, header, fs).x * ratio
-        lines = [(header, _C.WHITE, self.font_bold)]
-        fits_w = True
-        for t, color, font in content:
-          for seg in self._wrap_px(t, font, fs, cap):
-            lines.append((seg, color, font))
-            if measure_text_cached(font, seg, fs).x > cap:
-              fits_w = False                   # unbreakable word overflows this cap
-        line_h = int(fs * _LINE_H_RATIO)
-        box_w = max(measure_text_cached(f, t, fs).x for t, _, f in lines) + _PAD * 2
-        box_h = line_h * len(lines) + _PAD * 2
-        result = (lines, fs, line_h, box_w, box_h)
-        if fits_w and box_h <= max_h:
-          return result
-    return result                              # nothing fit the budget -> widest cap at smallest font
+    """compactinfo-se: no header, no placeholders ("-", "Clear", poll reasons); None when nothing is ahead,
+    so the box is not drawn at all. Returns (lines, fs, line_h, box_w, box_h) like before."""
+    content = self._compact_lines()
+    if not content:
+      return None
+    fs = _FS_STEPS[0]
+    lines = [(t, color, self.font_bold) for t, color in content]
+    line_h = int(fs * _LINE_H_RATIO)
+    box_w = max(measure_text_cached(f, t, fs).x for t, _, f in lines) + _PAD * 2
+    box_h = line_h * len(lines) + _PAD * 2 - (line_h - fs)
+    return (lines, fs, line_h, box_w, box_h)
 
   # ---- render --------------------------------------------------------------
   def _render(self, rect: rl.Rectangle):

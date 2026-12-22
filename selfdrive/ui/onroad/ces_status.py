@@ -378,15 +378,19 @@ class CesStatusRenderer(Widget):
     conv = self._conv
     vc = _f(vt.get("vCruise"))
     map_ok = not vt.get("mapErr") and vt.get("gpsAge") is not None and _i(vt.get("mapKN", 0)) > 0
-    entries = [("KURVOR", _C.WHITE, self.font_bold, [_C.GREEN if map_ok else _C.GREY])]
+    # compactinfo-se (driver 2026-12-22): no always-on "KURVOR ●" header; the box shows only when a curve
+    # actually asks for less than the set speed, one short line per source ("Karta 72 · 140 m").
+    entries = []
     if vt.get("engaged"):
-      entries.append((f"bromsar till {round(_f(vt.get('cap')) * conv)}", _C.ORANGE, self.font_bold, None))
+      entries.append((f"Kurva  {round(_f(vt.get('cap')) * conv)}", _C.ORANGE, self.font_bold, None))
     kv, kd = _f(vt.get("mapKV")), _f(vt.get("mapKD"))
     if map_ok and vt.get("mapKAhead") and 0.0 < kv < vc and 0.0 < kd < 500.0:
-      entries.append((f"karta {round(kv * conv)} om {int(kd)} m", _C.WHITE, self.font, None))
+      entries.append((f"Karta  {round(kv * conv)}  ·  {int(kd)} m", _C.WHITE, self.font, None))
     sv, sd = _f(vt.get("visV")), _f(vt.get("visD"))
     if 0.0 < sv < vc and sd >= 0.0:
-      entries.append((f"kamera {round(sv * conv)} om {int(sd)} m", _C.WHITE, self.font, None))
+      entries.append((f"Kamera  {round(sv * conv)}  ·  {int(sd)} m", _C.WHITE, self.font, None))
+    if not entries:
+      return None
     fs, line_h = _FS, _LINE_H
     box_w = max(measure_text_cached(f, tx, fs).x + _dots_w(fs, len(d) if d else 0) for tx, _, f, d in entries) + _PAD * 2
     box_h = line_h * len(entries) + _PAD * 2

@@ -48,7 +48,7 @@ SELECTS = {
 # Swedish texts for the phone page: (title, description). A key missing here falls back to the screen's English text.
 SV = {
   "HideCESDebug": ("Dölj CES-rutan", "Döljer informationsrutan nere till höger under körning (läge, kurvor, kurvinbromsning, "
-                   "kartstatus). PÅ = rutan syns inte. AV = den syns (även KURVOR-rutan när CES är av)."),
+                   "kartstatus). PÅ = rutan syns inte. AV = den syns (även kurvrutan när CES är av; den visas bara när en kurva sänker farten)."),
   "DisableVtsc": ("Stäng av kurvinbromsning", "PÅ = bilen saktar INTE in själv före kurvor, du bromsar själv. "
                   "AV (normalt) = den saktar in mjukt före kurvor med hjälp av kameran och kartan. Fungerar även med CES av."),
   "VtscMapCurves": ("Kurvor från kartan", "PÅ = kurvinbromsningen använder också kurvor ur kartan (OpenStreetMap), så den kan "

@@ -438,13 +438,18 @@ class TestOffFreewayHighwayDisplay:
     r._rect = None
     alert = {"state": "alert", "dist_mi": 1.9, "tier": "unconfirmed", "last_seen_min": 2, "town": ""}
 
+    r._metric = True
+
     def texts(st):
       r._st = st
-      return [t for t, _, _ in r._build_layout()[0]]
+      lay = r._build_layout()
+      return [] if lay is None else [t for t, _, _ in lay[0]]
     base = {"enabled": True, "freeway": False, "rest": {"state": "nodata"}, "ev": {"state": "nodata"}}
-    assert any(t.startswith("Police") for t in texts({**base, "police": alert}))
-    assert not any(t.startswith("Police") for t in texts({**base, "police": {"state": "nodata", "err": "speed <45mph"}}))
-    assert any(t.startswith("Police") for t in texts({**base, "freeway": True, "police": {"state": "nodata"}}))
+    # compactinfo-se: one short Swedish line per thing ahead, and no box at all when nothing is ahead
+    assert texts({**base, "police": alert}) == ["Polis  3.1 km  ·  2 min"]
+    assert texts({**base, "police": {"state": "nodata", "err": "speed <45mph"}}) == []
+    assert texts({**base, "freeway": True, "police": {"state": "nodata"}}) == []
+    assert texts({**base, "police": {"state": "clear"}, "camera": {"state": "ok", "dist_m": 640}}) == ["Fartkamera  650 m"]
 
   def test_main_publishes_through_police_payload(self):
     """Wiring guard: main() is an endless Params/msgq loop with no seam, so check that its police line is
