@@ -143,6 +143,64 @@ def get_preserved_segments(dirs_by_creation: list[str]) -> set[str]:
   return preserved
 
 
+# haprio-se (driver 2026-12-22): the Home Assistant uploader (selfdrive/haupload_se) is where this car's logs go.
+# Segments whose logs are already in HA are deleted first; a segment whose logs are not yet in HA first loses only
+# its HD video (the big files), so qlog/rlog survive until HA has them -- e.g. days abroad with the hotspot upload
+# paused. Only when nothing else is left does a whole not-yet-in-HA segment go.
+HA_STATE_FILE = "/data/pnw/haupload/state.json"
+HD_VIDEO = ("fcamera.hevc", "ecamera.hevc", "dcamera.hevc")
+
+
+def ha_pending_dirs(dirs: list[str], params: Params) -> set[str]:
+  """Segments with a qlog/rlog (and qcamera if that toggle is on) not yet in HA at its current size."""
+  try:
+    if not params.get_bool("HaUploadSE"):
+      return set()
+  except Exception:
+    return set()
+  try:
+    with open(HA_STATE_FILE) as f:
+      done = json.load(f)
+    if not isinstance(done, dict):
+      done = {}
+  except (OSError, ValueError):
+    done = {}
+  kinds = ["qlog.zst", "rlog.zst"]
+  try:
+    if params.get_bool("HaUploadCamera"):
+      kinds.append("qcamera.ts")
+  except Exception:
+    pass
+  out = set()
+  for d in dirs:
+    if d in DELETE_LAST:
+      continue
+    for k in kinds:
+      p = os.path.join(Paths.log_root(), d, k)
+      try:
+        size = os.path.getsize(p)
+      except OSError:
+        continue
+      if size > 0 and done.get(f"{d}/{k}") != size:
+        out.add(d)
+        break
+  return out
+
+
+def strip_hd_video(path: str) -> int:
+  """Delete the HD video files of one segment, keep its logs. -> bytes freed (0 = none there)."""
+  freed = 0
+  for n in HD_VIDEO:
+    p = os.path.join(path, n)
+    try:
+      sz = os.path.getsize(p)
+      os.remove(p)
+      freed += sz
+    except OSError:
+      continue
+  return freed
+
+
 def deleter_thread(exit_event: threading.Event):
   params = Params()          # uploadprio2pnw: one handle, reused for every sweep
   loss_count = loss_bytes = 0  # deleterloss2pnw: un-uploaded segments/bytes destroyed since boot
@@ -181,6 +239,30 @@ def _sweep(exit_event: threading.Event, params: Params, loss_count: int, loss_by
     # uploadprio2pnw: read the skip toggle ONCE per sweep, not per segment (one Params() reused).
     firehose_files = uploadable_firehose_files(params)
     unuploaded_dirs = {d for d in dirs if has_unuploaded_firehose(d, firehose_files)}
+    try:
+      ha_dirs = ha_pending_dirs(dirs, params)     # haprio-se
+    except Exception:
+      cloudlog.exception("haprio-se: HA state read failed, plain order this sweep")
+      ha_dirs = set()
+
+    # haprio-se: before deleting any segment whose logs are not yet in HA, strip HD video from the oldest such
+    # segment (the HA-done ones are still deleted whole first, by the sort below).
+    ha_done_free = [d for d in dirs if d not in ha_dirs and d not in DELETE_LAST and d not in preserved_dirs]
+    if ha_dirs and not ha_done_free:
+      for d in dirs:
+        if d not in ha_dirs:
+          continue
+        path = os.path.join(Paths.log_root(), d)
+        try:
+          if any(n.endswith(".lock") for n in os.listdir(path)):
+            continue
+        except OSError:
+          continue
+        freed = strip_hd_video(path)
+        if freed:
+          cloudlog.info(f"haprio-se: freed {freed // 1_000_000} MB of HD video in {d}, logs kept for Home Assistant")
+          exit_event.wait(.1)
+          return loss_count, loss_bytes
 
     # connect2xnor: sort key tuple, ascending -> first element deleted first.
     #   1. d in DELETE_LAST        (boot/crash kept over normal segments)
@@ -190,7 +272,7 @@ def _sweep(exit_event: threading.Event, params: Params, loss_count: int, loss_by
     # firehose files haven't left the device yet. If EVERY remaining segment
     # is un-uploaded (truly out of space), the oldest is still deleted so
     # logging never stalls -- and we log that data loss explicitly.
-    ordered = sorted(dirs, key=lambda d: (d in DELETE_LAST, d in preserved_dirs, d in unuploaded_dirs))
+    ordered = sorted(dirs, key=lambda d: (d in DELETE_LAST, d in preserved_dirs, d in ha_dirs, d in unuploaded_dirs))
     for delete_dir in ordered:
       delete_path = os.path.join(Paths.log_root(), delete_dir)
 
@@ -218,6 +300,8 @@ def _sweep(exit_event: threading.Event, params: Params, loss_count: int, loss_by
             lost_bytes += os.path.getsize(os.path.join(delete_path, n))
           except OSError as e:
             cloudlog.error(f"deleterloss2pnw: cannot size {n} in {delete_path} ({e}) -- not counted in MB lost")
+        if delete_dir in ha_dirs:
+          cloudlog.error(f"haprio-se: deleting a segment NOT yet in Home Assistant to free space: {delete_dir}")
         cloudlog.info(f"deleting {delete_path}")
         shutil.rmtree(delete_path)
         if lost:
