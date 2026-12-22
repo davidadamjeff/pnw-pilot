@@ -2,7 +2,8 @@ import time
 from cereal import log
 from openpilot.common.params import Params, UnknownKeyName
 from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.list_view import multiple_button_item, toggle_item
+from openpilot.system.ui.widgets.list_view import ListItem, multiple_button_item, toggle_item
+from openpilot.system.ui.lib.application import FontWeight, gui_app as _gui_app
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -254,6 +255,42 @@ DESCRIPTIONS = {
     "this is turned OFF (if the disk cleaner has not removed them). Use on precious WiFi."
   ),
 }
+
+
+class GroupHeader(ListItem):
+  """websettings-se: a tappable group row (▸ closed / ▾ open); its items are only visible while it is open."""
+  def __init__(self, name: str, keys: list):
+    self.open = False
+    self._name = name
+    super().__init__(title=lambda: ("▾  " if self.open else "▸  ") + self._name + f"  ({len(keys)})")
+    self._font = _gui_app.font(FontWeight.BOLD)
+
+  def _handle_mouse_release(self, mouse_pos):
+    if self.is_visible:
+      self.open = not self.open
+
+
+def grouped_items(toggles: dict, groups) -> list:
+  """The screen's items in groups: the openpilot master switch first, then one header per group with its items
+  (hidden until the header is tapped), then Övrigt for anything not in a group."""
+  alias = {"Personality": "LongitudinalPersonality"}
+  out, placed = [], set()
+  if "OpenpilotEnabledToggle" in toggles:
+    out.append(toggles["OpenpilotEnabledToggle"])
+    placed.add("OpenpilotEnabledToggle")
+  rest = [k for k in toggles if k not in {alias.get(x, x) for _, ks in groups for x in ks} and k not in placed]
+  for name, keys in list(groups) + [("Övrigt", rest)]:
+    keys = [alias.get(k, k) for k in keys]
+    keys = [k for k in keys if k in toggles and k not in placed]
+    if not keys:
+      continue
+    h = GroupHeader(name, keys)
+    out.append(h)
+    for k in keys:
+      toggles[k].set_visible(lambda h=h: h.open)
+      out.append(toggles[k])
+      placed.add(k)
+  return out
 
 
 class TogglesLayout(Widget):
@@ -737,7 +774,13 @@ class TogglesLayout(Widget):
         return (base() if callable(base) else tr(base)) + _ha_cache["txt"]
       self._toggles["HaUploadSE"].set_description(_ha_desc)
 
-    self._scroller = Scroller(list(self._toggles.values()), line_separator=True, spacing=0)
+    try:
+      from openpilot.selfdrive.navse.settings_web import GROUPS as _GROUPS
+      _items = grouped_items(self._toggles, _GROUPS)
+    except Exception as e:
+      print(f"toggles: grouping failed ({e}), flat list")
+      _items = list(self._toggles.values())
+    self._scroller = Scroller(_items, line_separator=True, spacing=0)
 
     ui_state.add_engaged_transition_callback(self._update_toggles)
 
