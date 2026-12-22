@@ -211,7 +211,8 @@ DESCRIPTIONS = {
     "and glides back above 40 km/h."
   ),
   "UltrasonicAssist": tr_noop(
-    "Uses the car's parking sensors at speed: moves a little away in the lane from cars and barriers close alongside, " +
+    "Uses the car's parking sensors at speed: moves a little away in the lane from cars and barriers closer than 1.25 m " +
+    "alongside (and glides back slowly), " +
     "and holds a lane change while something is beside you on that side. Off = neither."
   ),
   "HaUploadAnyNetwork": tr_noop(

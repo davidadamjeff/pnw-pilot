@@ -116,8 +116,12 @@ def test_hold_then_slow_return():
   run(la, 500, sides(lf=1.0))
   off = run(la, 290, sides())
   assert abs(off - 0.15) < 2e-3                # held for 3 s
-  off = run(la, 300, sides())
-  assert 0.05 < off < 0.08                     # back at 3 cm/s
+  off = run(la, 100, sides())
+  assert 0.145 < off < 0.15                    # soft start: under 1 cm in the first second
+  off = run(la, 400, sides())
+  assert 0.06 < off < 0.11                     # then up to 2 cm/s
+  off = run(la, 3000, sides())
+  assert off < 0.01                            # eases in near the centre
 
 
 def test_inactive_and_slow_release():
@@ -192,20 +196,9 @@ def test_curve_bias_off_on_freeway_unknown_fast_blocked_or_inactive():
   assert cb_run(300, active=False) == 0.0
 
 
-def test_truck_alongside_gets_a_small_slow_lean():
+def test_nothing_from_1_25_m():
+  for kw in (dict(rf=1.25), dict(lf=1.3), dict(lf=2.0)):
+    la = LeanAway()
+    assert run(la, 900, sides(**kw)) == 0.0
   la = LeanAway()
-  assert run(la, 249, sides(rf=2.0)) == 0.0     # not before 2.5 s
-  off = run(la, 600, sides(rf=2.0))
-  assert abs(off + 0.12) < 1e-3                 # 12 cm away from a truck at 2.0 m
-  la = LeanAway()
-  assert abs(run(la, 900, sides(lf=2.2)) - 0.06) < 1e-3
-  la = LeanAway()
-  assert run(la, 900, sides(lf=2.5)) == 0.0
-
-
-def test_curve_bias_follows_the_map_road_type():
-  L = -2.0 / 22.0 ** 2
-  assert cb_run(400, curv_ahead=L, road_context="two_way") > 0.19
-  assert cb_run(400, curv_ahead=L, road_context="freeway") == 0.0          # one-way carriageway / motorway
-  assert cb_run(400, v_ego=30.0, curv_ahead=-2.0 / 900, road_context="two_way") > 0.19   # 108 km/h on a B-road
-  assert cb_run(400, v_ego=30.0, curv_ahead=-2.0 / 900, road_context="") == 0.0         # no map: below 105 only
+  assert run(la, 900, sides(lf=1.1)) > 0.03

@@ -28,23 +28,25 @@ BARRIER_MATCH_M = 0.4            # sensor distance within this of the model's ro
 # distance (m) -> lean (m, away from the object)
 # ussassist v2 (2026-12-22 autobahn): v1 leaned for every car passing within 2 m and weaved from side to side
 # in steady overtaking traffic. Now only cars really close (< 1.4 m), present for 0.4 s, slower, longer hold.
-CAR_D = [0.8, 1.0, 1.2, 1.4]
+CAR_D = [0.8, 1.0, 1.15, 1.25]     # driver 2026-12-22: nothing at 1.25 m or more
 CAR_LEAN = [0.25, 0.15, 0.06, 0.0]
 # Long neighbours (trucks, cars driving alongside -- normally 2.0-2.4 m on the sensor, log 2026-12-21): a small,
 # slow lean once one has been beside us 2.5 s. Overtaking cars are gone long before that.
-LONG_D = [1.4, 2.0, 2.2, 2.4]
-LONG_LEAN = [0.12, 0.12, 0.06, 0.0]
+LONG_D = [1.0, 1.25]               # long neighbours: also only below 1.25 m now (driver 2026-12-22)
+LONG_LEAN = [0.12, 0.0]
 LONG_N = 250                     # ticks (2.5 s)
 PERSIST_N = 150                  # ticks (1.5 s): a car counts only at the farthest distance seen over this window --
                                  # an overtaking car is beside the sensor ~1 s (log 07:59: 0.77 m for one sample), a car
                                  # or truck driving alongside stays; only the latter is worth moving for
-BARRIER_D = [0.5, 1.0, 1.2, 1.4, 1.6, 1.7]
-BARRIER_LEAN = [0.20, 0.12, 0.08, 0.05, 0.025, 0.0]
+BARRIER_D = [0.5, 1.0, 1.15, 1.25]
+BARRIER_LEAN = [0.20, 0.12, 0.05, 0.0]
 # lateral speed (m/s) by the pushing side's distance; one step faster if it closes in > 0.3 m/s
 RATE_D = [0.9, 1.2, 1.6]
 RATES = [0.12, 0.08, 0.05, 0.04]
 CLOSING_FAST = 0.3               # m/s
-RETURN_RATE = 0.03               # m/s
+RETURN_RATE = 0.02               # m/s, top speed of the way back
+RETURN_ACC = 0.01                # m/s^2: the way back starts gently ...
+RETURN_EASE = 0.25               # 1/s: ... and slows down near the centre (rate <= 0.25 * distance left)
 HOLD_S = 3.0
 ROOM_FULL, ROOM_NONE = 2.0, 1.4  # m: room on the side we move toward
 
@@ -108,6 +110,7 @@ class LeanAway:
   def __init__(self) -> None:
     self.offset = 0.0
     self.hold = 0.0
+    self.ret_v = 0.0
     self.hist = deque(maxlen=LONG_N)             # (left, right) distances over the last 2.5 s
 
   def _closing(self, i: int, d: float, dt: float) -> float:
@@ -158,11 +161,18 @@ class LeanAway:
       self.hold = HOLD_S                         # still pushing: keep the hold topped up
     if growing:
       step = rate
+      self.ret_v = 0.0
     else:
       if self.hold > 0.0 and active:
         self.hold -= dt
+        self.ret_v = 0.0
         return self.offset
-      step = RETURN_RATE if active else max(RETURN_RATE, 0.1)
+      if active:
+        # soft return: ramp up to RETURN_RATE, ease out near the target
+        self.ret_v = min(RETURN_RATE, getattr(self, "ret_v", 0.0) + RETURN_ACC * dt)
+        step = max(0.002, min(self.ret_v, RETURN_EASE * abs(target - self.offset)))
+      else:
+        step = max(RETURN_RATE, 0.1)
     self.offset += float(np.clip(target - self.offset, -step * dt, step * dt))
     return self.offset
 
