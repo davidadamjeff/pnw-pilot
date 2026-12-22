@@ -432,7 +432,41 @@ class VTSCController:
       self._curve_log(v_cruise, v_ego, out)
     except Exception:
       pass
+    try:
+      self._path_log(sm, v_cruise, v_ego)
+    except Exception:
+      pass
     return out
+
+  def _path_log(self, sm, v_cruise: float, v_ego: float) -> None:
+    """pathmatch-se (driver 2026-12-22, SHADOW ONLY -- driving unchanged): while the map asks for a curve speed,
+    2 Hz jsonl of how far its points lie from the model's predicted (green) path; see path_match_se."""
+    map_v = float(self._tele_map_eff or 0.0)
+    if not (0.0 < map_v < v_cruise - 1.0) or not self._map_targets:
+      return
+    now = time.monotonic()
+    if now - getattr(self, "_pl_t", 0.0) < 0.5:
+      return
+    self._pl_t = now
+    from openpilot.selfdrive.controls.lib.vtsc_pnw.path_match_se import map_path_match
+    pos = sm['modelV2'].position
+    age = 0.0 if self._gps_fix_ts is None else min(max(now - self._gps_fix_ts, 0.0), 2.0)
+    res = map_path_match(self._map_targets, self._cur_lat, self._cur_lon, self._cur_bearing, v_ego * age,
+                         list(pos.x), list(pos.y))
+    if res is None:
+      return
+    import json, os
+    path = "/data/pnw/vtsc_path.jsonl"
+    try:
+      if os.path.getsize(path) > 3_000_000:
+        os.replace(path, path + ".1")
+    except OSError:
+      pass
+    rec = {"t": round(time.time(), 1), "v": round(v_ego, 2), "set": round(v_cruise, 2), "map": round(map_v, 2),
+           "map_d": round(float(self._tele_map_d or 0.0), 1), "win": self._tele_curve_win, "age": round(age, 2),
+           "blink": bool(getattr(self, "_blinker", False)), **res}
+    with open(path, "a") as f:
+      f.write(json.dumps(rec) + "\n")
 
   def _curve_log(self, v_cruise: float, v_ego: float, out: float) -> None:
     """curvelog-se (driver 2026-12-22): 2 Hz jsonl of the map and the camera curve targets SEPARATELY, only while
