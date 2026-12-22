@@ -200,7 +200,7 @@ DESCRIPTIONS = {
     "Use if it brakes for curves that are not there. With both this and map curves off, nothing slows for curves."
   ),
   "DisableCurveLanePos": tr_noop(
-    "Turn OFF keeping a little to the right (up to 20 cm, away from the centre line) in curves below 105 km/h."
+    "Turn OFF the lane position in sharper curves below 105 km/h: up to 20 cm right in left curves (away from the centre line), up to 15 cm left in right curves (back from the edge the car otherwise cuts toward)."
   ),
   "UltrasonicAssist": tr_noop(
     "Uses the car's parking sensors at speed: moves a little away in the lane from cars and barriers close alongside, " +

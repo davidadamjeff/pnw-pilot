@@ -290,7 +290,7 @@ class Controls:
         self._road_context = ""
     try:
       oz = model_v2.orientationRate.z
-      curv_ahead = max((abs(float(z)) for z in oz[:15]), default=0.0) / max(CS.vEgo, 1.0)
+      curv_ahead = max((float(z) for z in oz[:15]), key=abs, default=0.0) / max(CS.vEgo, 1.0)   # signed, + = right
     except Exception:
       curv_ahead = 0.0
     s = (self._uss_sides if self._uss_on else None) or {}

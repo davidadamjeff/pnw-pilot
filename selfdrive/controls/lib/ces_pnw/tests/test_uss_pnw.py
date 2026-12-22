@@ -172,19 +172,21 @@ def cb_run(n, **kw):
   return off
 
 
-def test_curve_bias_right_on_two_way_roads():
-  assert abs(cb_run(300) - 0.20) < 1e-6                         # 2 m/s^2 curve -> 20 cm right
-  assert 0.14 < cb_run(100) < 0.16                              # at 15 cm/s
-  assert abs(cb_run(300, curv_ahead=-2.0 / 22.0 ** 2) - 0.20) < 1e-6   # left curves too
-  assert abs(cb_run(300, curv_ahead=1.4 / 22.0 ** 2) - 0.10) < 1e-6
-  assert cb_run(300, curv_ahead=0.5 / 22.0 ** 2) == 0.0
+def test_curve_bias_left_curves_right_right_curves_left():
+  L = -2.0 / 22.0 ** 2                                          # 2 m/s^2 left curve
+  assert abs(cb_run(400, curv_ahead=L) - 0.20) < 1e-6           # left curve -> 20 cm right
+  assert 0.09 < cb_run(100, curv_ahead=L) < 0.11                # at 10 cm/s
+  assert abs(cb_run(400) + 0.15) < 1e-6                         # right curve -> 15 cm left
+  assert abs(cb_run(400, curv_ahead=-1.5 / 22.0 ** 2) - 0.10) < 1e-6
+  assert cb_run(400, curv_ahead=-0.9 / 22.0 ** 2) == 0.0        # gentle curves: nothing
+  assert cb_run(400, curv_ahead=L, right_room=1.3) == 0.0       # no room on the right
 
 
 def test_curve_bias_off_on_freeway_unknown_fast_blocked_or_inactive():
   assert cb_run(300, road_context="freeway") == 0.0
   assert cb_run(300, v_ego=30.0, curv_ahead=2.0 / 900) == 0.0   # 108 km/h
-  assert cb_run(300, v_ego=28.5, curv_ahead=2.0 / 28.5 ** 2) > 0.19   # 103 km/h on a country road
-  assert cb_run(300, v_ego=30.0, curv_ahead=2.0 / 900, road_context="city") == 0.0
-  assert cb_run(300, road_context="unknown") > 0.19
-  assert cb_run(300, right_room=1.3) == 0.0
+  assert cb_run(300, v_ego=28.5, curv_ahead=-2.0 / 28.5 ** 2) > 0.19   # 103 km/h on a country road
+  assert cb_run(300, v_ego=30.0, curv_ahead=-2.0 / 900, road_context="city") == 0.0
+  assert cb_run(300, curv_ahead=-2.0 / 22.0 ** 2, road_context="unknown") > 0.19
+  assert cb_run(300, curv_ahead=-2.0 / 22.0 ** 2, right_room=1.3) == 0.0
   assert cb_run(300, active=False) == 0.0

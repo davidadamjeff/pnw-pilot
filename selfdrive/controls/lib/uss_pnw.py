@@ -193,13 +193,17 @@ class LeanSteer:
 
 
 class CurveBias:
-  """curvebias-se: on two-way roads keep a little right in curves, away from the centre line (oncoming
-  traffic): left curves are cut by oncoming cars, right curves pull the car out toward the line.
-  Offset (m, +right) grows with the curve's lateral accel just ahead; never on a freeway."""
-  LAT = [0.8, 2.0]           # m/s^2 lateral accel of the curve ahead
-  OFF = [0.0, 0.20]          # m to the right
-  RATE_IN = 0.15             # m/s
-  RATE_OUT = 0.05            # m/s
+  """curvebias-se v2 (2026-12-22, B251): the driving model cuts the inside of curves by itself -- measured
+  +0.45 m toward the right edge per m/s^2 in right curves (0.7-0.8 m at 1.5 m/s^2, wheels on the edge line,
+  also on the version without any bias) and ~0.15-0.3 m toward the centre line in left curves.
+  So: left curves -> up to 20 cm right (away from oncoming traffic cutting the curve); right curves -> up to
+  15 cm LEFT (back from the edge; the car still ends up right of centre). Only curves >= 1 m/s^2, slow rates
+  so it does not weave. curv_ahead is signed, + = right curve (model frame)."""
+  LAT = [1.0, 2.0]           # m/s^2 lateral accel of the curve ahead
+  OFF_LEFT = [0.0, 0.20]     # m to the right in left curves
+  OFF_RIGHT = [0.0, 0.15]    # m to the left in right curves
+  RATE_IN = 0.10             # m/s away from 0
+  RATE_OUT = 0.05            # m/s back toward 0
   MIN_V = 8.0                # m/s
   UNKNOWN_MAX_V = 29.2       # m/s: only below 105 km/h (country roads at 100, not motorway speeds)
 
@@ -210,12 +214,16 @@ class CurveBias:
              dt: float) -> float:
     target = 0.0
     # mapd's roadContext is unreliable (2026-12-21: Danish motorways mostly "unknown", "city" with no tile),
-    # so speed decides: below ~90 km/h, and never where mapd does say freeway.
+    # so speed decides: below 105 km/h, and never where mapd does say freeway.
     two_way = road_context != "freeway" and v_ego < self.UNKNOWN_MAX_V
     if active and two_way and v_ego >= self.MIN_V:
       lat = v_ego * v_ego * abs(curv_ahead)
-      target = float(np.interp(lat, self.LAT, self.OFF))
-      target *= float(np.clip((right_room - ROOM_NONE) / (ROOM_FULL - ROOM_NONE), 0.0, 1.0))
-    rate = self.RATE_IN if target > self.offset else self.RATE_OUT
+      if curv_ahead < 0.0:     # left curve -> right
+        target = float(np.interp(lat, self.LAT, self.OFF_LEFT))
+        target *= float(np.clip((right_room - ROOM_NONE) / (ROOM_FULL - ROOM_NONE), 0.0, 1.0))
+      else:                    # right curve -> left, back from the edge
+        target = -float(np.interp(lat, self.LAT, self.OFF_RIGHT))
+    away = abs(target) > abs(self.offset) and target * self.offset >= 0.0
+    rate = self.RATE_IN if away else self.RATE_OUT
     self.offset += float(np.clip(target - self.offset, -rate * dt, rate * dt))
     return self.offset
