@@ -8,7 +8,7 @@ import time
 import pyray as rl
 
 from openpilot.common.params import Params
-from openpilot.selfdrive.controls.lib.rgasse_pnw import POS_NAMES, POS_DEFAULT
+from openpilot.selfdrive.controls.lib.rgasse_pnw import POS_NAMES, POS_DEFAULT, POS_SHOW_ORDER
 from openpilot.selfdrive.ui.onroad.nav_se_card import _load_ttf
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -163,8 +163,8 @@ class RettungsgasseCard(Widget):
         self._pos = None           # controlsd has it now
       bw = (w - 2 * _PAD - 2 * _GAP) / 3
       bx = x + _PAD
-      for i, name in enumerate(POS_NAMES):
-        self._button(f"P{i}", bx, by, bw, name, ACTIVE if pos == i else BTN)
+      for i in POS_SHOW_ORDER:
+        self._button(f"P{i}", bx, by, bw, POS_NAMES[i], ACTIVE if pos == i else BTN)
         bx += bw + _GAP
       now_cm = int(round(abs(float(st.get("off") or 0.0)) * 100))
       info = f"{now_cm} cm åt {'vänster' if side == 'L' else 'höger'}"

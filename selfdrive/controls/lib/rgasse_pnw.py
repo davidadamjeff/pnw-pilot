@@ -32,7 +32,8 @@ POS_BODY_OUT = (-0.05, 0.15, 0.35)   # rgstep-se: "På linjen", and 2 dm inside 
 # (tap, auto-pick or a new position), then held as a fixed lane offset -- it does not chase the line afterwards.
 # POS_OFFSET is the fallback when no lane width is seen at that moment (= the formula for a 3.5 m lane).
 POS_OFFSET = (0.70, 0.90, 1.10)
-POS_NAMES = ("Innanför", "På linjen", "Över")
+POS_NAMES = ("Innanför", "På linjen", "Utanför")
+POS_SHOW_ORDER = (2, 1, 0)          # rgnames-se: buttons left to right as the driver named them
 POS_DEFAULT = 1
 CAR_HALF_WIDTH = 0.98       # m, Model S body
 MAX_OFFSET = 1.3            # m, never further than this from the lane centre

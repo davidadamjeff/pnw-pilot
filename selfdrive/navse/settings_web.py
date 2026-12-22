@@ -43,7 +43,7 @@ SELECTS = {
              ["Vanlig", "Motorväg", "Avslappnad"]),
   "RgPos": ("Rettungsgasse-placering", "Var hjulen på gassesidan hamnar mot linjen i kö. Avståndet räknas ut från filens "
             "bredd när du väljer och hålls sedan fast (följer inte linjen). Samma som knapparna på skärmen.",
-            ["Innanför", "På linjen", "Över"]),
+            ["Innanför", "På linjen", "Utanför"]),
 }
 
 # Swedish texts for the phone page: (title, description). A key missing here falls back to the screen's English text.
