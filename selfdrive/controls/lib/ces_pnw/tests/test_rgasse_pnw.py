@@ -1,13 +1,13 @@
-from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, suggest_side, AUTO_S, OFFSET_M
+from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, suggest_side, step, AUTO_S, OFFSET_M
 
 DT = 0.01
 
 
-def drive(rg, seconds, t0, v=2.0, lead=8.0, left=4.0, right=4.0, choice=None, enabled=True, limit=OFFSET_M):
+def drive(rg, seconds, t0, v=2.0, lead=8.0, left=4.0, right=4.0, choice=None, enabled=True, limit=2.0, sd=(5.0, 5.0)):
   t, off = t0, 0.0
   for _ in range(int(seconds / DT)):
     t += DT
-    off = rg.update(enabled, v, lead, left, right, choice, t, DT, limit)
+    off = rg.update(enabled, v, lead, left, right, choice, t, DT, limit, sd)
   return t, off
 
 
@@ -72,3 +72,27 @@ def test_glides_back_when_the_queue_dissolves_and_respects_the_lane_limit():
   assert rg.state == "idle"
   t, off = drive(rg, 5.0, t, v=12.0, lead=None)
   assert off == 0.0
+
+
+def test_driver_steps_and_limits():
+  assert step(0.6, True) == 0.7 and step(0.6, False) == 0.5
+  assert step(1.0, True) == 1.0 and step(0.3, False) == 0.3
+  rg = Rettungsgasse()
+  rg.want = 0.9
+  t, _ = drive(rg, 11.0, 0.0)
+  t, off = drive(rg, 20.0, t)
+  assert abs(off - 0.9) < 1e-6                       # the saved step
+  t, off = drive(rg, 20.0, t, limit=0.7)
+  assert abs(off - 0.7) < 1e-6                       # never more than the lane allows (line + 15 cm)
+  rg.want = 0.4
+  t, off = drive(rg, 10.0, t)
+  assert abs(off - 0.4) < 1e-6
+
+
+def test_stops_moving_out_near_an_object_on_that_side():
+  rg = Rettungsgasse()
+  t, _ = drive(rg, 11.0, 0.0)
+  t, _ = drive(rg, 6.0, t)                            # suggestion applies: right
+  t, off = drive(rg, 2.0, t)
+  t, off2 = drive(rg, 5.0, t, sd=(5.0, 0.5))
+  assert abs(off2 - off) < 1e-6                       # held, not further out

@@ -288,6 +288,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DisableCurveLanePos", {PERSISTENT, BOOL, "0"}}, // curvebias-se: off = no keep-right in curves
     {"UltrasonicAssist", {PERSISTENT, BOOL, "1"}}, // ussassist-se: ultrasonic blind-spot hold + lean away in lane
     {"RettungsgasseSE", {PERSISTENT, BOOL, "1"}},  // rgasse-se: offer the emergency corridor (left/right) in a standing queue
+    {"RgOffset", {PERSISTENT, FLOAT, "0.6"}},        // rgasse-se: the driver's corridor distance (m), +/- on the card, kept
     {"RgState", {CLEAR_ON_MANAGER_START, JSON}},     // rgasse-se: controlsd -> UI, mem-param
     {"RgChoice", {CLEAR_ON_MANAGER_START, JSON}},    // rgasse-se: UI -> controlsd (side + monotonic time), mem-param
     {"UltrasonicSides", {CLEAR_ON_MANAGER_START, JSON}}, // ussassist-se: card -> controlsd side distances, mem-param

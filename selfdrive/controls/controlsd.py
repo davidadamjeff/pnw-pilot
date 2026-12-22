@@ -274,6 +274,11 @@ class Controls:
         self._rg_on = self.params.get_bool("RettungsgasseSE")
       except Exception:
         self._rg_on = False
+      try:
+        w = self.params.get("RgOffset", return_default=True)
+        self.rgasse.want = min(1.0, max(0.3, float(w)))
+      except Exception:
+        pass
     if f % 5 == 0 and self._mem_params is not None:
       s = self._mem_params.get("UltrasonicSides")
       self._uss_sides = s if isinstance(s, dict) and time.monotonic() - float(s.get("t", 0.0)) < 0.5 else None
@@ -349,8 +354,10 @@ class Controls:
     except Exception:
       pass
     limit = 0.0 if width is None else max(0.0, 0.5 * width - CAR_HALF_WIDTH - RG_LINE_MARGIN)
+    s = self._uss_sides or {}
+    side_dist = (min(s.get("lf", 5.0), s.get("lr", 5.0)), min(s.get("rf", 5.0), s.get("rr", 5.0)))
     rg = self.rgasse.update(self._rg_on and lat_free, CS.vEgo, lead_d, rooms[0], rooms[1], self._rg_choice,
-                            now, DT_CTRL, limit)
+                            now, DT_CTRL, limit, side_dist)
     if f % 10 == 0 and self._mem_params is not None:
       try:
         self._mem_params.put_nonblocking("RgState", self.rgasse.status(now))

@@ -16,8 +16,10 @@ LEAD_D = 40.0               # m: lead within this counts as a queue (or we are a
 EXIT_V = 40 / 3.6           # m/s: above this ...
 EXIT_S = 3.0                # ... for this long -> the queue is over
 AUTO_S = 6.0                # s: the suggestion applies by itself after this, if nobody tapped
-OFFSET_M = 0.60             # m to the side
-LINE_MARGIN = 0.10          # m kept between the body and the lane line
+OFFSET_M = 0.60             # m to the side (default step)
+STEPS = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]   # m, the driver's +/- steps (saved in RgOffset)
+LINE_MARGIN = -0.15         # m between the body and the lane line: negative = may cross it by up to 15 cm
+SIDE_MIN = 0.6              # m: never move closer than this to anything the ultrasonics see on that side
 RATE_IN = 0.10              # m/s
 RATE_OUT = 0.10             # m/s
 LANE_ROOM = 2.5             # m between our lane line and the road edge = there is a lane on that side
@@ -47,9 +49,11 @@ class Rettungsgasse:
     self.slow_s = 0.0
     self.fast_s = 0.0
     self.since = 0.0                    # monotonic time the queue started
+    self.want = OFFSET_M                # the driver's step (RgOffset)
+    self.limit = OFFSET_M               # what the lane allows right now
 
   def update(self, enabled: bool, v_ego: float, lead_d, left_room, right_room, choice, now: float,
-             dt: float, line_limit: float = OFFSET_M) -> float:
+             dt: float, line_limit: float = 2.0, side_dist: tuple = (5.0, 5.0)) -> float:
     """lead_d: m to the lead (None = no lead). choice: {"side": "L"|"R"|"X", "t": monotonic} or None.
     line_limit: the most the car may move inside its lane right now (m). Returns the offset (m, +right)."""
     if not enabled:
@@ -77,9 +81,14 @@ class Rettungsgasse:
         elif self.state == "suggest" and self.sug is not None and now - self.since >= AUTO_S:
           self.state, self.side = "active", self.sug
     target = 0.0
+    self.limit = max(0.0, float(line_limit))
     if self.state == "active" and self.side is not None:
-      m = float(np.clip(line_limit, 0.0, OFFSET_M))
+      m = float(np.clip(self.want, 0.0, self.limit))
       target = -m if self.side == "L" else m
+      # ultrasonics: stop moving out once something on that side is within SIDE_MIN (hold, never pull further)
+      d = side_dist[0] if self.side == "L" else side_dist[1]
+      if d < SIDE_MIN and abs(target) > abs(self.offset):
+        target = self.offset
     rate = RATE_IN if abs(target) > abs(self.offset) else RATE_OUT
     self.offset += float(np.clip(target - self.offset, -rate * dt, rate * dt))
     return self.offset
@@ -89,4 +98,12 @@ class Rettungsgasse:
     if self.state == "suggest" and self.sug is not None:
       auto = max(0.0, AUTO_S - (now - self.since))
     return {"st": self.state, "sug": self.sug, "side": self.side, "auto": None if auto is None else round(auto, 1),
-            "off": round(self.offset, 2), "since": self.since, "t": now}
+            "off": round(self.offset, 2), "want": round(self.want, 2), "lim": round(self.limit, 2),
+            "since": self.since, "t": now}
+
+
+def step(current: float, up: bool) -> float:
+  """The next +/- step from the current saved distance."""
+  if up:
+    return next((s for s in STEPS if s > current + 1e-3), STEPS[-1])
+  return next((s for s in reversed(STEPS) if s < current - 1e-3), STEPS[0])

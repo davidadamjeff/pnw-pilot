@@ -8,6 +8,7 @@ import time
 import pyray as rl
 
 from openpilot.common.params import Params
+from openpilot.selfdrive.controls.lib.rgasse_pnw import step as rg_step, OFFSET_M
 from openpilot.selfdrive.ui.onroad.nav_se_card import _load_ttf
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -42,6 +43,11 @@ class RettungsgasseCard(Widget):
     self._last = 0.0
     self._local = None            # (side, t): our own tap, shown at once before controlsd echoes it
     self._rects = {}
+    try:
+      self._params = Params()
+    except Exception:
+      self._params = None
+    self._want = None             # our own +/- value, shown at once
     self.font = _load_ttf("Inter-Medium.ttf", gui_app.font(FontWeight.MEDIUM))
     self.font_bold = _load_ttf("Inter-Bold.ttf", gui_app.font(FontWeight.BOLD))
 
@@ -49,6 +55,15 @@ class RettungsgasseCard(Widget):
     """True = the tap was ours (don't toggle the sidebar)."""
     for side, r in self._rects.items():
       hit = rl.Rectangle(r.x - 12, r.y - 12, r.width + 24, r.height + 24)
+      if rl.check_collision_point_rec(pos, hit) and side in ("+", "-"):
+        cur = self._want if self._want is not None else float(self._st.get("want") or OFFSET_M)
+        self._want = rg_step(cur, side == "+")
+        try:
+          if self._params is not None:
+            self._params.put_nonblocking("RgOffset", float(self._want))   # kept for the next queue
+        except Exception:
+          pass
+        return True
       if rl.check_collision_point_rec(pos, hit):
         now = time.monotonic()
         self._local = (side, now)
@@ -86,6 +101,12 @@ class RettungsgasseCard(Widget):
     r = rl.Rectangle(x, y, w, _BTN_H)
     self._rects[key] = r
     rl.draw_rectangle_rounded(r, 0.3, 12, fill)
+    if key in ("+", "-"):
+      c, d = rl.Vector2(x + w / 2, y + _BTN_H / 2), 30
+      rl.draw_line_ex(rl.Vector2(c.x - d, c.y), rl.Vector2(c.x + d, c.y), 12, WHITE)
+      if key == "+":
+        rl.draw_line_ex(rl.Vector2(c.x, c.y - d), rl.Vector2(c.x, c.y + d), 12, WHITE)
+      return
     if key == "X":
       c, d = rl.Vector2(x + w / 2, y + _BTN_H / 2), 26
       rl.draw_line_ex(rl.Vector2(c.x - d, c.y - d), rl.Vector2(c.x + d, c.y + d), 10, WHITE)
@@ -105,8 +126,9 @@ class RettungsgasseCard(Widget):
     if self._local is not None and float(st.get("since") or 0) <= self._local[1] and side is None:
       side = self._local[0] if self._local[0] in ("L", "R") else None
     sug = st.get("sug")
+    active = state == "active" and side is not None
     w = 2 * _BTN_W + _X_W + 2 * _GAP + 2 * _PAD
-    h = _PAD + _TITLE + 16 + _BTN_H + _PAD
+    h = _PAD + _TITLE + 16 + _BTN_H + _PAD + ((_GAP + _BTN_H) if active else 0)
     x = rect.x + (rect.width - w) / 2
     y = rect.y + rect.height - h - _BOTTOM
     rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.12, 10, BG)
@@ -125,3 +147,21 @@ class RettungsgasseCard(Widget):
       self._button(key, bx, by, _BTN_W, label, fill)
       bx += _BTN_W + _GAP
     self._button("X", bx, by, _X_W, "", BTN)
+    if active:
+      # second row: - [distance] +   (the saved step; the car shows how far it really is out)
+      by += _BTN_H + _GAP
+      bx = x + _PAD
+      self._button("-", bx, by, _X_W, "", BTN)
+      self._button("+", x + w - _PAD - _X_W, by, _X_W, "", BTN)
+      want = self._want if self._want is not None else float(st.get("want") or OFFSET_M)
+      if self._want is not None and abs(float(st.get("want") or 0) - self._want) < 1e-3:
+        self._want = None          # controlsd has it now
+      lim = float(st.get("lim") or 0.0)
+      now_cm = int(round(abs(float(st.get("off") or 0.0)) * 100))
+      line1 = f"{now_cm} cm"
+      line2 = f"mål {int(round(want * 100))} cm" + (f" · max {int(round(lim * 100))}" if 0.0 < lim < want else "")
+      cx = x + w / 2
+      t1 = measure_text_cached(self.font_bold, line1, 64).x
+      rl.draw_text_ex(self.font_bold, line1, rl.Vector2(cx - t1 / 2, by + 14), 64, 0, WHITE)
+      t2 = measure_text_cached(self.font, line2, 36).x
+      rl.draw_text_ex(self.font, line2, rl.Vector2(cx - t2 / 2, by + 92), 36, 0, DIM)
