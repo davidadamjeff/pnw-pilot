@@ -27,7 +27,7 @@ NO_LANE = 1.5               # m: less than this = no lane on that side
 # rgpos-se (driver 2026-12-22): where the wheels on the corridor side go, relative to that lane line. Values are
 # how far the BODY edge ends up outside the line (Model S: body half 0.98 m, tyre centre ~0.83 m, tyre ~0.25 m wide).
 #   0 = "Innanför": wheels just inside the line   1 = "På linjen": wheels on the line   2 = "Över": wheels just over it
-POS_BODY_OUT = (-0.05, 0.15, 0.32)
+POS_BODY_OUT = (-0.05, 0.15, 0.35)   # rgstep-se: "På linjen", and 2 dm inside / outside of it
 # rglatch-se (driver 2026-12-22): the offset is worked out ONCE from the lane width seen when the choice is made
 # (tap, auto-pick or a new position), then held as a fixed lane offset -- it does not chase the line afterwards.
 # POS_OFFSET is the fallback when no lane width is seen at that moment (= the formula for a 3.5 m lane).

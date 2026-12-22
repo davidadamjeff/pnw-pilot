@@ -103,7 +103,7 @@ def _active(rg, side="L"):
 
 def test_rglatch_from_the_width_at_the_tap_then_held():
   from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse
-  for pos, body in ((0, -0.05), (1, 0.15), (2, 0.32)):
+  for pos, body in ((0, -0.05), (1, 0.15), (2, 0.35)):
     rg = Rettungsgasse()
     rg.pos = pos
     t = _active(rg, "L")
