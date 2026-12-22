@@ -36,6 +36,7 @@ CAM_ON = rl.Color(230, 70, 60, 245)
 NOTE_BG = rl.Color(20, 20, 20, 230)
 KEYS = ("dark", "dashcam", "radar", "side", "map", "vision")
 REFRESH_S = 1.0
+AMBER_SR = rl.Color(245, 185, 60, 255)   # sidemark-se
 NOTE_S = 2.5
 
 
@@ -173,9 +174,29 @@ class QuickBar(Widget):
         rl.draw_line_ex(prev, p, 4, road)
       prev = p
 
+  def _side_seen(self):
+    """sidemark-se: (left, right) True while the side radar watches a car moving in / braking on that side."""
+    now = time.monotonic()
+    if now - getattr(self, "_sm_t", 0.0) > 0.1:
+      self._sm_t, self._sm = now, (False, False)
+      try:
+        if not hasattr(self, "_mem"):
+          self._mem = Params("/dev/shm/params")
+        s = self._mem.get("SideRadar")
+        if isinstance(s, dict) and now - float(s.get("t", -1e9)) < 0.5:
+          sides = [int(x[2]) for x in (s.get("cut"), s.get("risk")) if x and len(x) > 2]
+          self._sm = (0 in sides, 1 in sides)
+      except Exception:
+        pass
+    return self._sm
+
   def _side(self, c, on):
-    """sideradar-se: two lane lines with a car on each side; filled = on."""
+    """sideradar-se: two lane lines with a car on each side; filled = on. sidemark-se: a car the side radar
+    is watching (moving in / braking) turns its side amber with a ring."""
     col = ON if on else OFF
+    seen = self._side_seen() if on else (False, False)
+    if any(seen):
+      rl.draw_ring(c, SIZE / 2 - 4, SIZE / 2, 0, 360, 36, AMBER_SR)
     for dx in (-9, 9):
       for k in range(3):
         y0 = c.y - 24 + k * 18
@@ -183,7 +204,7 @@ class QuickBar(Widget):
     for dx in (-24, 24):
       r = rl.Rectangle(c.x + dx - 8, c.y - 12 + (8 if dx > 0 else -4), 16, 24)
       if on:
-        rl.draw_rectangle_rounded(r, 0.4, 6, col)
+        rl.draw_rectangle_rounded(r, 0.4, 6, AMBER_SR if seen[0 if dx < 0 else 1] else col)
       else:
         rl.draw_rectangle_rounded_lines_ex(r, 0.4, 6, 3, col)
 

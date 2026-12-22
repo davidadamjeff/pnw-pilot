@@ -134,10 +134,10 @@ class AdjLaneShadow:
       moving_in = (edge < CUTIN_EDGE_M and latv > CUTIN_LATV) or (edge < CUTIN_EDGE_FAST_M and latv > CUTIN_LATV_FAST)
       if lane in ("left", "right") and d <= LIVE_D_MAX and moving_in:
         if live_cut is None or d < live_cut[0]:
-          live_cut = (d, v_lead)
+          live_cut = (d, v_lead, 0 if lane == "left" else 1)
       if lane in ("left", "right") and d <= RISK_D_MAX and v_lead < v_ego - RISK_SLOWER and a_lead < RISK_DECEL:
         if live_risk is None or d < live_risk[0]:
-          live_risk = (d, v_lead)
+          live_risk = (d, v_lead, 0 if lane == "left" else 1)
       if lane in ("left", "right") and d <= CUTIN_D_MAX and t - self.last_warn.get(tid, -1e9) > CUTIN_COOLDOWN_S:
         if moving_in:
           r = {"t": round(t, 2), "ev": "cutin", "id": tid, "side": lane, "d": round(d, 1), "edge": round(edge, 2),

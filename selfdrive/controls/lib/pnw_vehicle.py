@@ -50,6 +50,10 @@ _TIGHT_DT_DEFAULT = 0.05             # planner tick (DT_MDL) when the caller doe
 # and holds a FIXED 1.0 s gap at all speeds (driver's choice 2026-12-21: no calm-lead wait, no speed
 # floor). The planner runs Xtra with Standard's jerk factor, so it is as smooth as Standard/Relaxed
 # rather than as twitchy as Aggressive (jerk factor 0.5).
+_XTRA_T_FOLLOW_HI = 1.3              # gaphi-se (driver 2026-12-22, 115 km/h: "en billängd närmare"): above 110 km/h
+_XTRA_T_V = (80.0 / 3.6, 110.0 / 3.6)  # 1.5 s up to 80 km/h, sliding to _XTRA_T_FOLLOW_HI at 110
+_QS_RESTORE = 0.35                   # m/s^2, gaprestore-se: gentle braking allowed to reopen a gap cut short
+_QS_RESTORE_FRAC = 0.75              # ... when the lead is closer than this share of the wanted gap
 _XTRA_T_FOLLOW = 1.5                 # flow-se (2026-12-22): the driver's own following gap in the A7 queue log
                                      # was ~3 m + 1.5..1.7 s at 30..100 km/h; 1.0 s left no room to coast.
 _SR_STALE_S = 0.5                    # sideradar-se: SideRadar older than this is ignored
@@ -1019,7 +1023,9 @@ class PnwVehicle:
     # xtra-se: Xtra (any car) holds a fixed short gap, always.
     if bool(xtra) and personality == log.LongitudinalPersonality.aggressive:
       self._tight_reset()
-      return _XTRA_T_FOLLOW
+      lo_v, hi_v = _XTRA_T_V                                                       # gaphi-se
+      k = min(max((float(v_ego) - lo_v) / (hi_v - lo_v), 0.0), 1.0)
+      return _XTRA_T_FOLLOW + (_XTRA_T_FOLLOW_HI - _XTRA_T_FOLLOW) * k
     if not self.tight_aggressive_follow or personality != log.LongitudinalPersonality.aggressive:
       self._tight_reset()
       return None
@@ -1262,7 +1268,7 @@ class PnwVehicle:
     """flow-se: metres the MPC's stopping distance is shortened by (Xtra only)."""
     return _XTRA_STOP_SHIFT if xtra else 0.0
 
-  def queue_soft_floor(self, lead, v_ego: float) -> float | None:
+  def queue_soft_floor(self, lead, v_ego: float, t_follow: float | None = None) -> float | None:
     """queuesoft-se: lowest accel (m/s^2, negative) for lead-induced MPC braking at queue speeds, or None."""
     try:
       if lead is None or not bool(lead.status):
@@ -1285,7 +1291,14 @@ class PnwVehicle:
           hi = mid
         else:
           lo = mid
-    return -(_QS_K * hi + _QS_MARGIN)
+    floor = -(_QS_K * hi + _QS_MARGIN)
+    # gaprestore-se (A7 15:23:40): after a cut-in at 1/3 of the wanted gap the floor held -0.1 and we followed at
+    # 0.7 s for 20 s. Well inside the wanted gap and not closing fast: allow a gentle -0.35 to reopen it.
+    if t_follow is not None and math.isfinite(float(t_follow)) and v > 15.0 and vl > v - 2.0:
+      want = 3.0 + float(t_follow) * v
+      if d < _QS_RESTORE_FRAC * want:
+        floor = min(floor, -_QS_RESTORE)
+    return floor
 
   def lane_change_roll_floor(self, lead, v_ego: float) -> float | None:
     """lcroll-se: braking floor (m/s^2, negative) inside the lane-change window, or None.

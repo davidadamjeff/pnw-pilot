@@ -520,7 +520,7 @@ def _tesla():
 
 def test_xtra_is_a_fixed_short_gap_at_any_speed():
   veh = _tesla()
-  for v in (30 / 3.6, 100 / 3.6):
+  for v in (30 / 3.6, 80 / 3.6):
     for lead in (FakeLead(v_lead_k=v), FakeLead(v_lead_k=v - 5.0), None):
       assert veh.aggressive_t_follow(AGGRESSIVE, lead=lead, v_ego=v, baseline=BASE, dt=DT, xtra=True) == pv._XTRA_T_FOLLOW
 
@@ -788,3 +788,20 @@ def test_lcboost_gas_before_moving_out_left():
   braking = FakeLead(d_rel=60.0, v_lead_k=27.0, a_lead_k=-1.0)
   assert f({"t": now, "dir": "left", "lcc": 0}, 27.0, 36.0, braking, now) is None
   assert f({"t": now, "dir": "left", "lcc": 0}, 35.8, 36.0, None, now) is None   # at set speed already
+
+
+def test_gaphi_closer_at_motorway_speed():
+  veh = _tesla()
+  t = lambda kmh: veh.aggressive_t_follow(AGGRESSIVE, lead=None, v_ego=kmh / 3.6, baseline=BASE, dt=DT, xtra=True)
+  assert t(80) == 1.5 and abs(t(95) - 1.4) < 1e-6 and t(115) == 1.3
+  # bookmark 15:25:28: 115 km/h -> 3 + 1.3 * 32 = 44.5 m instead of 49 m (one car length)
+  assert 43.0 < 3.0 + t(115) * 115 / 3.6 < 46.0
+
+
+def test_gaprestore_reopens_a_cut_short_gap():
+  veh = _tesla()
+  lead = FakeLead(d_rel=22.6, v_lead_k=33.3, a_lead_k=0.0)        # A7 15:23:47: 120 km/h at 22.6 m (0.7 s)
+  assert veh.queue_soft_floor(lead, 33.6) > -0.2                    # old: hold -0.1
+  assert veh.queue_soft_floor(lead, 33.6, 1.3) <= -0.35             # now: may brake gently to reopen it
+  ok = FakeLead(d_rel=40.0, v_lead_k=33.3, a_lead_k=0.0)            # 0.75 of 46 m or more: unchanged
+  assert veh.queue_soft_floor(ok, 33.6, 1.3) == veh.queue_soft_floor(ok, 33.6)
