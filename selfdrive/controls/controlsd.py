@@ -296,9 +296,25 @@ class Controls:
     off = self.lean.update(active, self._uss_sides, CS.vEgo, gaps[0], gaps[1], DT_CTRL)
     # curvebias-se: keep a little right in curves on two-way roads (sharpest curvature in the next ~2 s).
     if f % 100 == 0 and self._mem_params is not None:
+      # curvebias-se: only on roads with one lane each way. OSM oneway=no means two-way; motorways and dual
+      # carriageways are one-way per carriageway. Fresh only while mapd publishes (MapHighwayClassTs).
       try:
-        rc = self._mem_params.get("RoadContext")
-        self._road_context = rc.decode() if isinstance(rc, bytes) else (rc or "")
+        def _s(k):
+          v = self._mem_params.get(k)
+          return v.decode() if isinstance(v, bytes) else (v or "")
+        fresh = time.monotonic() - float(_s("MapHighwayClassTs") or 0.0) < 5.0
+        hwy, oneway = (_s("MapHighwayClass"), _s("MapOneWay")) if fresh else ("", "")
+        if oneway == "1" or hwy in ("motorway", "motorway_link", "trunk", "trunk_link"):
+          self._road_context = "freeway"            # one-way carriageway: no curve placement
+        elif oneway == "0":
+          try:
+            lanes = int(_s("MapLanes") or 0)
+          except ValueError:
+            lanes = 0
+          self._road_context = "two_way" if lanes < 4 else "freeway"   # 4+ lanes two-way: not one lane each way
+        else:
+          rc = _s("RoadContext")
+          self._road_context = "freeway" if rc == "freeway" else ""
       except Exception:
         self._road_context = ""
     try:

@@ -236,9 +236,10 @@ class CurveBias:
   def update(self, active: bool, v_ego: float, curv_ahead: float, road_context: str, right_room: float,
              dt: float) -> float:
     target = 0.0
-    # mapd's roadContext is unreliable (2026-12-21: Danish motorways mostly "unknown", "city" with no tile),
-    # so speed decides: below 105 km/h, and never where mapd does say freeway.
-    two_way = road_context != "freeway" and v_ego < self.UNKNOWN_MAX_V
+    # road_context from controlsd: "two_way" (OSM oneway=no, one lane each way), "freeway" (one-way carriageway /
+    # motorway / trunk: never), "" (no map: below 105 km/h, the old guess).
+    two_way = road_context == "two_way" or (road_context != "freeway" and v_ego < self.UNKNOWN_MAX_V)
+    two_way = two_way and v_ego < 120 / 3.6
     if active and two_way and v_ego >= self.MIN_V:
       lat = v_ego * v_ego * abs(curv_ahead)
       if curv_ahead < 0.0:     # left curve -> right

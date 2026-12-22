@@ -201,3 +201,11 @@ def test_truck_alongside_gets_a_small_slow_lean():
   assert abs(run(la, 900, sides(lf=2.2)) - 0.06) < 1e-3
   la = LeanAway()
   assert run(la, 900, sides(lf=2.5)) == 0.0
+
+
+def test_curve_bias_follows_the_map_road_type():
+  L = -2.0 / 22.0 ** 2
+  assert cb_run(400, curv_ahead=L, road_context="two_way") > 0.19
+  assert cb_run(400, curv_ahead=L, road_context="freeway") == 0.0          # one-way carriageway / motorway
+  assert cb_run(400, v_ego=30.0, curv_ahead=-2.0 / 900, road_context="two_way") > 0.19   # 108 km/h on a B-road
+  assert cb_run(400, v_ego=30.0, curv_ahead=-2.0 / 900, road_context="") == 0.0         # no map: below 105 only
