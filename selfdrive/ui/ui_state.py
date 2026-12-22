@@ -77,6 +77,8 @@ class UIState:
     self.is_release = self.params.get_bool("IsReleaseBranch")
     self.always_on_dm: bool = self.params.get_bool("AlwaysOnDM")
     self.started: bool = False
+    self.screen_dark: bool = False          # darkscreen-se: the onroad moon button blanks the screen until a tap
+    self.screen_dark_since: float = 0.0
     self.ignition: bool = False
     self.recording_audio: bool = False
     self.panda_type: log.PandaState.PandaType = log.PandaState.PandaType.unknown
@@ -147,6 +149,14 @@ class UIState:
 
     # Update started state
     self.started = self.sm["deviceState"].started and self.ignition
+    # darkscreen-se: any openpilot alert (disengage, warnings, takeover) or leaving onroad wakes the screen
+    if self.screen_dark:
+      try:
+        alerting = self.sm["selfdriveState"].alertSize != log.SelfdriveState.AlertSize.none
+      except Exception:
+        alerting = False
+      if not self.started or alerting:
+        self.screen_dark = False
 
     # uicpu2pnw (T1): RecordAudio / IsMetric / AlwaysOnDM are settings-toggle params that change only
     # on a driver action — reading three /data/params files EVERY frame (60 Hz) is IO waste. Re-read
@@ -289,7 +299,7 @@ class Device:
       clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [30, 100]))
 
     brightness = round(self._brightness_filter.update(clipped_brightness))
-    if not self._awake:
+    if not self._awake or ui_state.screen_dark:   # darkscreen-se
       brightness = 0
 
     if brightness != self._last_brightness:
@@ -305,6 +315,9 @@ class Device:
 
     if ignition_just_turned_off or any(ev.left_down for ev in gui_app.mouse_events):
       self._reset_interactive_timeout()
+      # darkscreen-se: a tap anywhere wakes it (not the tap that just turned it dark)
+      if ui_state.screen_dark and time.monotonic() - ui_state.screen_dark_since > 0.6:
+        ui_state.screen_dark = False
 
     interaction_timeout = time.monotonic() > self._interaction_time
     if interaction_timeout and not self._prev_timed_out:

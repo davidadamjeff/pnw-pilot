@@ -18,7 +18,7 @@ HIDDEN = {"OpenpilotEnabledToggle", "RefreshLocationMap", "NoFordAngleSteering",
 
 GROUPS = [
   ("Körning", ["Personality", "DisengageOnBrake", "DisengageOnAccelerator", "NudgeForLaneChange", "DisableLaneCentering",
-               "DmMode", "AlwaysOnDM", "IsLdwEnabled"]),
+               "DmMode", "AlwaysOnDM", "IsLdwEnabled", "SoftChimes"]),
   ("Kurvor och placering", ["DisableVtsc", "VtscMapCurves", "DisableVtscVision", "DisableCurveLanePos", "UltrasonicAssist",
                             "RettungsgasseSE", "RgPos"]),
   ("Fart, CES och gränser", ["CESMode", "HideCESDebug", "Ces2Core", "CESTurns", "AutoSpeedReduce", "RainMode",
@@ -102,6 +102,8 @@ SV = {
   "HaUploadCamera": ("Ta med lågupplöst video", "Kopierar även den lågupplösta vägvideon (ca 2 MB per minut) till Home Assistant."),
   "DeferHDVideoUpload": ("Vänta med HD-video", "PÅ = de stora HD-videofilerna laddas inte upp; loggar och lågupplöst video "
                          "laddas upp som vanligt. Stäng AV så skickas de sparade filerna (om de inte hunnit raderas)."),
+  "SoftChimes": ("Mjuka ljud på/av", "När openpilot slås på eller av hörs två mjuka, låga toner i stället för de vanliga "
+                 "pipen (tystare, inga skarpa höga toner). Alla varningar låter som förut."),
   "RettungsgasseSE": ("Räddningsgata i kö", "I stillastående kö på väg med flera filer visas knappar Vänster / Höger / X. Den "
                       "föreslår sida enligt tysk regel (vänstra filen åt vänster, alla andra åt höger) och väljer själv efter 6 s. "
                       "Bilen flyttar sig då åt den sidan (avståndet nedan, högst 15 cm över linjen, stannar 30 cm från det "

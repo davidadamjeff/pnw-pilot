@@ -42,6 +42,27 @@ if HARDWARE.get_device_type() == "tizi":
 
 AudibleAlert = car.CarControl.HUDControl.AudibleAlert
 
+# softchime-se (driver 2026-12-22: the dog dislikes the engage/disengage chimes): with SoftChimes on, engage and
+# disengage play two low, soft sine notes instead (made here, no asset file), at most SOFT_VOLUME. Every other
+# alert sound (prompts, warnings, refuse) is unchanged.
+SOFT_VOLUME = 0.45
+SOFT_CHECK_S = 2.0
+
+
+def _soft_tone(f, dur, amp=0.6, attack=0.03):
+  t = np.arange(int(SAMPLE_RATE * dur)) / SAMPLE_RATE
+  env = np.minimum(1.0, t / attack) * np.exp(-t * 4.0)                 # soft attack, gentle decay: no click
+  return (amp * env * (np.sin(2 * np.pi * f * t) + 0.15 * np.sin(4 * np.pi * f * t))).astype(np.float32)
+
+
+def soft_chime(rising: bool) -> np.ndarray:
+  lo, hi = 392.0, 523.25                                                 # G4 / C5
+  a, b = (lo, hi) if rising else (hi, lo)
+  x = np.concatenate([_soft_tone(a, 0.22), _soft_tone(b, 0.38), np.zeros(int(SAMPLE_RATE * 0.05), np.float32)])
+  n = int(SAMPLE_RATE * 0.04)
+  x[-n:] *= np.linspace(1.0, 0.0, n, dtype=np.float32)
+  return x
+
 
 sound_list: dict[int, tuple[str, int | None, float]] = {
   # AudibleAlert, file name, play count (none for infinite)
@@ -79,6 +100,16 @@ class Soundd:
     self.current_alert = AudibleAlert.none
     self.current_volume = MIN_VOLUME
     self.current_sound_frame = 0
+    # softchime-se
+    self.soft_sounds = {AudibleAlert.engage: soft_chime(True), AudibleAlert.disengage: soft_chime(False)}
+    self.soft_on = False
+    self.last_soft_check = 0.0
+    self.current_data = None             # the array the current alert plays (normal or soft)
+    self.current_soft = False
+    try:
+      self.params = Params()
+    except Exception:
+      self.params = None
 
     self.selfdrive_timeout_alert = False
 
@@ -122,7 +153,7 @@ class Soundd:
 
     if self.current_alert != AudibleAlert.none:
       num_loops = sound_list[self.current_alert][1]
-      sound_data = self.loaded_sounds[self.current_alert]
+      sound_data = self.current_data if self.current_data is not None else self.loaded_sounds[self.current_alert]
       written_frames = 0
 
       current_sound_frame = self.current_sound_frame % len(sound_data)
@@ -149,7 +180,7 @@ class Soundd:
           self.siren_frame = None if frame + n >= len(self.siren_sound) else frame + n
         return ret * SIREN_VOLUME
 
-    return ret * self.current_volume
+    return ret * (min(self.current_volume, SOFT_VOLUME) if self.current_soft else self.current_volume)
 
   def callback(self, data_out: np.ndarray, frames: int, time, status) -> None:
     if status:
@@ -157,10 +188,16 @@ class Soundd:
     data_out[:frames, 0] = self.get_sound_data(frames)
 
   def update_alert(self, new_alert):
-    current_alert_played_once = self.current_alert == AudibleAlert.none or self.current_sound_frame > len(self.loaded_sounds[self.current_alert])
+    cur_len = len(self.current_data) if self.current_data is not None else len(self.loaded_sounds.get(self.current_alert, ()))
+    current_alert_played_once = self.current_alert == AudibleAlert.none or self.current_sound_frame > cur_len
     if self.current_alert != new_alert and (new_alert != AudibleAlert.none or current_alert_played_once):
-      self.current_alert = new_alert
+      # softchime-se: pick the array before switching, so the audio callback never sees a mismatched pair
+      soft = self.soft_on and new_alert in self.soft_sounds
+      data = self.soft_sounds[new_alert] if soft else self.loaded_sounds.get(new_alert)
       self.current_sound_frame = 0
+      self.current_data = data
+      self.current_soft = soft
+      self.current_alert = new_alert
 
   def get_audible_alert(self, sm):
     if sm.updated['selfdriveState']:
@@ -200,6 +237,14 @@ class Soundd:
         if sm.updated['soundPressure'] and self.current_alert == AudibleAlert.none: # only update volume filter when not playing alert
           self.spl_filter_weighted.update(sm["soundPressure"].soundPressureWeightedDb)
           self.current_volume = self.calculate_volume(float(self.spl_filter_weighted.x))
+
+        # softchime-se: the toggle applies from the next chime
+        if self.params is not None and time.monotonic() - self.last_soft_check > SOFT_CHECK_S:
+          self.last_soft_check = time.monotonic()
+          try:
+            self.soft_on = self.params.get_bool("SoftChimes")
+          except Exception:
+            self.soft_on = False
 
         self.get_audible_alert(sm)
 

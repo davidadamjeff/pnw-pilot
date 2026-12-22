@@ -137,10 +137,25 @@ def overtake_floor(lead, v_ego: float, blinker_left: bool, blinker_right: bool,
 # It only ever makes the lead faster (less braking), and only beyond FL_MIN_D with a TTC above FL_MIN_TTC.
 FL_MIN_D = 70.0           # m
 FL_MIN_TTC = 6.0          # s: below this (model closing speed) the lead is believed as is
-FL_NEW_S = 1.5            # s a newly appeared/jumped lead is not braked for
-FL_JUMP_M = 8.0           # m change in one tick = a different car
-FL_RATE_S = 1.0           # s window for the distance rate
+FL_NEW_S = 1.0            # s a newly appeared lead (a different car) is not braked for
+FL_JUMP_M = 25.0          # m (or FL_JUMP_FRAC of the distance) change in one tick = a different car
+FL_JUMP_FRAC = 0.30
+FL_RATE_S = 3.0           # s window for the distance trend (least squares: the far camera distance jitters 10-20 m)
+FL_MIN_SPAN = 1.0         # s of history before the trend is used
+FL_TRUST_CLOSING = 1.0    # m/s: the distance shrinks faster than this -> the model's closing speed is believed as is
 FL_MIN_V = 15.0           # m/s
+# farlead2-se (2026-12-22 11:38): the first version reset on every 8 m distance step. A car 110 m ahead jitters
+# 85 <-> 102 m in the far field, so it was "new" nearly all the time and got no closing speed at all while we
+# closed on it at 15 km/h; the braking then came late and hard (-1.36 m/s^2 at 25 m). Now: a 3 s trend that the
+# jitter cannot fool, a reset only for a real jump, and the filter only acts while the distance is NOT shrinking.
+
+
+def _slope(hist) -> float:
+  n = len(hist)
+  mt = sum(t for t, _ in hist) / n
+  md = sum(d for _, d in hist) / n
+  den = sum((t - mt) ** 2 for t, _ in hist)
+  return 0.0 if den <= 0.0 else sum((t - mt) * (d - md) for t, d in hist) / den
 
 
 class _SpeedView:
@@ -175,13 +190,11 @@ class FarLeadFilter:
       return radar_state
     if not ok or not math.isfinite(d) or not math.isfinite(vl) or not math.isfinite(v_ego):
       self.hist = []
-      self.new_until = self.t + FL_NEW_S
       return radar_state
-    if self.hist and abs(d - self.hist[-1][1]) > FL_JUMP_M:
+    if self.hist and abs(d - self.hist[-1][1]) > max(FL_JUMP_M, FL_JUMP_FRAC * self.hist[-1][1]):
       self.hist = []
-      self.new_until = self.t + FL_NEW_S
-    if not self.hist and self.new_until < self.t - 1.0:
-      self.new_until = self.t + FL_NEW_S       # first sight ever
+    if not self.hist:
+      self.new_until = self.t + FL_NEW_S       # a different car (or the first sight)
     self.hist.append((self.t, d))
     while self.hist and self.hist[0][0] < self.t - FL_RATE_S:
       self.hist.pop(0)
@@ -191,10 +204,11 @@ class FarLeadFilter:
     if self.t < self.new_until:
       use = 0.0
     else:
-      span = self.hist[-1][0] - self.hist[0][0]
-      if span < 0.5 * FL_RATE_S:
+      if self.hist[-1][0] - self.hist[0][0] < FL_MIN_SPAN:
         return radar_state
-      rate_closing = -(self.hist[-1][1] - self.hist[0][1]) / span
+      rate_closing = -_slope(self.hist)
+      if rate_closing >= FL_TRUST_CLOSING:
+        return radar_state                     # the distance really shrinks: believe the model
       use = max(0.0, min(closing, rate_closing))
     if use >= closing - 0.3:
       return radar_state

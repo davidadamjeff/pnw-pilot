@@ -51,3 +51,17 @@ def test_new_far_lead_after_jump_not_braked_then_rate_decides():
   assert f.active and out.leadOne.vLead == V
   out = _run(f, [(90.0 - 1.0 * i * DT, V - 5.5) for i in range(60)])   # then closes 1 m/s
   assert abs(out.leadOne.vLead - (V - 1.0)) < 0.35
+
+
+def test_jittery_far_lead_that_really_closes_is_braked_for():
+  # farlead2-se, 11:38: 110 m ahead, 15 km/h slower, the camera distance jumping 85 <-> 102 m
+  f = FarLeadFilter()
+  v, vl = 37.5, 33.3
+  d0 = 115.0
+  views = []
+  for i in range(int(6.0 / DT)):
+    d = d0 - (v - vl) * i * DT + (9.0 if (i // 3) % 2 else -9.0)    # +-9 m jitter
+    rs = NS(leadOne=NS(status=True, dRel=d, vLead=vl, vLeadK=vl, vRel=vl - v, aLeadK=0.0), leadTwo=NS(status=False))
+    views.append(f.update(rs, v, DT))
+  late = [x.leadOne.vLead for x in views[int(2.0 / DT):]]
+  assert all(abs(x - vl) < 1e-6 for x in late)        # believed as is after the first second or so
