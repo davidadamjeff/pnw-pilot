@@ -15,6 +15,7 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 
 SHOW_M = 2.0
+LEFT_INSET = 120          # px: the quick-bar icons (quick_bar.py) sit on the left edge
 LEAN_M = 1.25
 CLOSE_M = 0.8
 _REFRESH_S = 0.1
@@ -83,6 +84,6 @@ class UssIndicator(Widget):
       return
     cy = rect.y + rect.height * 0.55
     if dl < SHOW_M:
-      self._pill(dl, rect.x, cy, True)
+      self._pill(dl, rect.x + LEFT_INSET, cy, True)   # quickbar-se: right of the left icon column
     if dr < SHOW_M:
       self._pill(dr, rect.x + rect.width, cy, False)
