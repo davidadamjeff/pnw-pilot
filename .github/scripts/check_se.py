@@ -60,7 +60,7 @@ MARKERS = {
   "selfdrive/controls/lib/rgasse_pnw.py": ["class Rettungsgasse", "def suggest_side"],
   "selfdrive/ui/onroad/ces_status.py": ["self._curves_only_layout()"],
   "selfdrive/ui/soundd.py": ["def soft_chime", "SoftChimes"],
-  "selfdrive/ui/onroad/quick_bar.py": ["class QuickBar", "OnroadCycleRequested", "VtscMapCurves", "DisableVtscVision", "TeslaRadarSE"],
+  "selfdrive/ui/onroad/quick_bar.py": ["COL_TOP", "class QuickBar", "OnroadCycleRequested", "VtscMapCurves", "DisableVtscVision", "TeslaRadarSE"],
   "selfdrive/car/card.py": ["def radar_se_wanted", "_radar_se_frame"],
   "selfdrive/controls/lib/vtsc_pnw/vtsc_pnw.py": ["def _behind", "behindmap-se"],
   "selfdrive/controls/lib/vtsc_pnw/vtsc_controller.py": ["def _curve_log", "cur_bearing=self._cur_bearing"],

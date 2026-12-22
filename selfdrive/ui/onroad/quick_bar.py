@@ -23,7 +23,11 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 
 SIZE = 84
-GAP = 18
+GAP = 16
+# quickbar2-se (driver 2026-12-22): the column started at 18 % of the height and the moon covered the lower part of
+# the MAX box. It now hangs under the MAX box, left-aligned with it (hud_renderer: box at x+46 metric, y+45, 204 high).
+COL_X = 46                # px from the content rect's left edge = the MAX box's left edge (metric)
+COL_TOP = 45 + 204 + 28   # px from the content rect's top: under the MAX box with a 28 px gap
 BG = rl.Color(25, 25, 25, 235)
 ON = rl.Color(240, 240, 240, 245)
 OFF = rl.Color(170, 170, 170, 200)
@@ -188,8 +192,8 @@ class QuickBar(Widget):
   def _render(self, rect):
     self._read()
     self._rects = {}
-    x = rect.x + 26
-    y = rect.y + rect.height * 0.18
+    x = rect.x + COL_X
+    y = rect.y + COL_TOP
     for key in KEYS:
       r = rl.Rectangle(x, y, SIZE, SIZE)
       self._rects[key] = r
@@ -209,6 +213,6 @@ class QuickBar(Widget):
     text, t0 = self._note
     if text and time.monotonic() - t0 < NOTE_S:
       w = measure_text_cached(self.font, text, 36).x
-      nx, ny = x + SIZE + 24, rect.y + rect.height * 0.22 + 10
+      nx, ny = x + SIZE + 24, rect.y + COL_TOP + 14
       rl.draw_rectangle_rounded(rl.Rectangle(nx - 18, ny - 10, w + 36, 56), 0.4, 8, NOTE_BG)
       rl.draw_text_ex(self.font, text, rl.Vector2(nx, ny), 36, 0, ON)
