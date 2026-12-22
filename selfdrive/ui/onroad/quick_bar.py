@@ -1,0 +1,181 @@
+"""quickbar-se: small icons down the left edge of the onroad view (driver 2026-12-22). Filled = on, outline = off.
+
+  moon      blank the screen until the next tap (any openpilot alert wakes it too; ui_state)
+  camera    Dashcam mode: openpilot does not drive (OpenpilotEnabledToggle off). Switching restarts openpilot's
+            processes in a few seconds (OnroadCycleRequested), so it is only allowed with openpilot and the car's
+            cruise control OFF -- otherwise a short note says so and nothing changes.
+  map       curve slowdown from map curves (VtscMapCurves)
+  eye       curve slowdown from the camera (not DisableVtscVision)
+The curve switches are read by the planner within a second; turning one on also clears the master opt-out
+(DisableVtsc), turning both off leaves it as it is.
+"""
+import time
+
+import pyray as rl
+
+from openpilot.common.params import Params
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.onroad.nav_se_card import _load_ttf
+from openpilot.system.ui.lib.application import gui_app, FontWeight
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.system.ui.widgets import Widget
+
+SIZE = 84
+GAP = 18
+BG = rl.Color(25, 25, 25, 235)
+ON = rl.Color(240, 240, 240, 245)
+OFF = rl.Color(170, 170, 170, 200)
+CAM_ON = rl.Color(230, 70, 60, 245)
+NOTE_BG = rl.Color(20, 20, 20, 230)
+KEYS = ("dark", "dashcam", "map", "vision")
+REFRESH_S = 1.0
+NOTE_S = 2.5
+
+
+class QuickBar(Widget):
+  def __init__(self):
+    super().__init__()
+    try:
+      self._p = Params()
+    except Exception:
+      self._p = None
+    self._rects: dict[str, rl.Rectangle] = {}
+    self._st = {"dashcam": False, "map": False, "vision": True}
+    self._last = 0.0
+    self._note = ("", 0.0)
+    self.font = _load_ttf("Inter-Medium.ttf", gui_app.font(FontWeight.MEDIUM))
+
+  def _read(self, force=False):
+    now = time.monotonic()
+    if self._p is None or (not force and now - self._last < REFRESH_S):
+      return
+    self._last = now
+    try:
+      off = self._p.get("DisableVtsc") in (True, b"1", "1")
+      self._st = {
+        "dashcam": not self._p.get_bool("OpenpilotEnabledToggle"),
+        "map": (not off) and self._p.get_bool("VtscMapCurves"),
+        "vision": (not off) and not self._p.get_bool("DisableVtscVision"),
+      }
+    except Exception:
+      pass
+
+  def handle_tap(self, pos) -> bool:
+    for key, r in self._rects.items():
+      hit = rl.Rectangle(r.x - 10, r.y - 8, r.width + 20, r.height + 16)
+      if rl.check_collision_point_rec(pos, hit):
+        self._tap(key)
+        return True
+    return False
+
+  def _tap(self, key):
+    if key == "dark":
+      ui_state.screen_dark = True
+      ui_state.screen_dark_since = time.monotonic()
+      return
+    if self._p is None:
+      return
+    try:
+      if key == "dashcam":
+        sm = ui_state.sm
+        if sm["selfdriveState"].enabled or sm["carState"].cruiseState.enabled:
+          self._note = ("Stäng av farthållaren först", time.monotonic())
+          return
+        to_dashcam = not self._st["dashcam"]
+        self._p.put_bool("OpenpilotEnabledToggle", not to_dashcam)
+        self._p.put_bool("OnroadCycleRequested", True)
+        self._note = ("Dashcam – openpilot kör inte" if to_dashcam else "openpilot på igen", time.monotonic())
+      elif key == "map":
+        on = not self._st["map"]
+        self._p.put_bool("VtscMapCurves", on)
+        if on:
+          self._p.put_bool("DisableVtsc", False)
+        self._note = ("Kurvor från karta " + ("på" if on else "av"), time.monotonic())
+      elif key == "vision":
+        on = not self._st["vision"]
+        self._p.put_bool("DisableVtscVision", not on)
+        if on:
+          self._p.put_bool("DisableVtsc", False)
+        self._note = ("Kurvor från kameran " + ("på" if on else "av"), time.monotonic())
+    except Exception:
+      pass
+    self._read(force=True)
+
+  # --- icons (centre c, filled = on) -------------------------------------------------------------------------
+  def _moon(self, c):
+    rl.draw_circle_v(c, 22, ON)
+    rl.draw_circle_v(rl.Vector2(c.x + 11, c.y - 9), 20, BG)
+
+  def _camera(self, c, on):
+    body = rl.Rectangle(c.x - 24, c.y - 14, 34, 28)
+    col = CAM_ON if on else OFF
+    if on:
+      rl.draw_rectangle_rounded(body, 0.3, 6, col)
+      rl.draw_triangle(rl.Vector2(c.x + 24, c.y - 13), rl.Vector2(c.x + 12, c.y), rl.Vector2(c.x + 24, c.y + 13), col)
+    else:
+      rl.draw_rectangle_rounded_lines_ex(body, 0.3, 6, 3, col)
+      rl.draw_line_ex(rl.Vector2(c.x + 12, c.y - 4), rl.Vector2(c.x + 24, c.y - 12), 3, col)
+      rl.draw_line_ex(rl.Vector2(c.x + 12, c.y + 4), rl.Vector2(c.x + 24, c.y + 12), 3, col)
+      rl.draw_line_ex(rl.Vector2(c.x + 24, c.y - 12), rl.Vector2(c.x + 24, c.y + 12), 3, col)
+
+  def _map(self, c, on):
+    col = ON if on else OFF
+    xs = [c.x - 24, c.x - 8, c.x + 8, c.x + 24]
+    ys = [c.y - 16, c.y - 20, c.y - 16, c.y - 20]
+    pts = [rl.Vector2(xs[i], ys[i]) for i in range(4)] + [rl.Vector2(xs[i], ys[i] + 36) for i in range(3, -1, -1)]
+    if on:
+      for i in range(3):
+        a, b, cc, d = pts[i], pts[i + 1], pts[6 - i], pts[7 - i]
+        rl.draw_triangle(a, d, b, col)
+        rl.draw_triangle(b, d, cc, col)
+    else:
+      for i in range(len(pts)):
+        rl.draw_line_ex(pts[i], pts[(i + 1) % len(pts)], 3, col)
+      for i in (1, 2):
+        rl.draw_line_ex(pts[i], pts[7 - i], 3, col)
+    # the curve on it
+    road = BG if on else col
+    prev = None
+    for k in range(9):
+      u = k / 8
+      p = rl.Vector2(c.x - 16 + 32 * u, c.y + 8 - 22 * u * u)
+      if prev is not None:
+        rl.draw_line_ex(prev, p, 4, road)
+      prev = p
+
+  def _eye(self, c, on):
+    col = ON if on else OFF
+    if on:
+      rl.draw_ellipse(int(c.x), int(c.y), 26, 15, col)
+      rl.draw_circle_v(c, 9, BG)
+      rl.draw_circle_v(c, 4, col)
+    else:
+      rl.draw_ellipse_lines(int(c.x), int(c.y), 26, 15, col)
+      rl.draw_ellipse_lines(int(c.x), int(c.y), 25, 14, col)
+      rl.draw_ring(c, 6, 9, 0, 360, 24, col)
+
+  def _render(self, rect):
+    self._read()
+    self._rects = {}
+    x = rect.x + 26
+    y = rect.y + rect.height * 0.22
+    for key in KEYS:
+      r = rl.Rectangle(x, y, SIZE, SIZE)
+      self._rects[key] = r
+      c = rl.Vector2(x + SIZE / 2, y + SIZE / 2)
+      rl.draw_circle_v(c, SIZE / 2, BG)
+      if key == "dark":
+        self._moon(c)
+      elif key == "dashcam":
+        self._camera(c, self._st["dashcam"])
+      elif key == "map":
+        self._map(c, self._st["map"])
+      else:
+        self._eye(c, self._st["vision"])
+      y += SIZE + GAP
+    text, t0 = self._note
+    if text and time.monotonic() - t0 < NOTE_S:
+      w = measure_text_cached(self.font, text, 36).x
+      nx, ny = x + SIZE + 24, rect.y + rect.height * 0.22 + 10
+      rl.draw_rectangle_rounded(rl.Rectangle(nx - 18, ny - 10, w + 36, 56), 0.4, 8, NOTE_BG)
+      rl.draw_text_ex(self.font, text, rl.Vector2(nx, ny), 36, 0, ON)

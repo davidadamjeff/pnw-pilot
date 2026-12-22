@@ -18,7 +18,7 @@ from openpilot.selfdrive.ui.onroad.uss_indicator import UssIndicator  # ussview-
 from openpilot.selfdrive.ui.onroad.nav_se_card import NavSECard  # navse
 from openpilot.selfdrive.ui.onroad.everdrive_status import EverDriveStatusRenderer  # everdrive2pnw
 from openpilot.selfdrive.ui.onroad.confidence_ball import ConfidenceBallRenderer  # ball2pnw
-from openpilot.selfdrive.ui.onroad.dark_button import DarkButton  # darkscreen-se
+from openpilot.selfdrive.ui.onroad.quick_bar import QuickBar  # quickbar-se (darkscreen-se)
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
@@ -65,7 +65,7 @@ class AugmentedRoadView(CameraView):
     self.uss_indicator = UssIndicator()  # ussview-se (left/right edge, something within 2.5 m)
     self.everdrive_status_renderer = EverDriveStatusRenderer()  # everdrive2pnw (lower-right, below CES)
     self.confidence_ball_renderer = ConfidenceBallRenderer()  # ball2pnw (right edge, behind CES overlay)
-    self.dark_button = DarkButton()  # darkscreen-se (left edge)
+    self.quick_bar = QuickBar()  # quickbar-se: screen off / dashcam / map curves / camera curves (left edge)
 
     # debug
     self._pm = messaging.PubMaster(['uiDebug'])
@@ -123,7 +123,7 @@ class AugmentedRoadView(CameraView):
     self.location_services_renderer.render(self._content_rect)  # location2pnw (lower-left)
     self.uss_indicator.render(self._content_rect)  # ussview-se
     self.rgasse_card.render(self._content_rect)  # rgasse-se (under the alerts: an openpilot alert covers it)
-    self.dark_button.render(self._content_rect)  # darkscreen-se
+    self.quick_bar.render(self._content_rect)  # quickbar-se
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
 
@@ -144,7 +144,7 @@ class AugmentedRoadView(CameraView):
   def _handle_mouse_press(self, mouse_pos):
     if ui_state.screen_dark:  # darkscreen-se: the waking tap does nothing else
       return
-    if self.dark_button.handle_tap(mouse_pos):  # darkscreen-se
+    if self.quick_bar.handle_tap(mouse_pos):  # quickbar-se
       return
     if self.nav_se_card.handle_tap(mouse_pos):  # navcancel-se: the cancel button next to the nav card
       return

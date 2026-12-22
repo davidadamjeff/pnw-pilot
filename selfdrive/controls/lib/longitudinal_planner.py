@@ -19,7 +19,7 @@ from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCContro
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller import SpeedAdjustController  # speedadjust2pnw
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle  # standstillsoft2pnw
 from openpilot.selfdrive.controls.lib.leadloss_pnw import LeadLossHoldShadow  # leadloss2pnw (shadow)
-from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, overtake_floor, FarLeadFilter  # lcguard-se, overtake-se, farlead-se
+from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, overtake_floor, FarLeadFilter, CalmFollow  # lcguard-se, overtake-se, farlead-se, calmfollow-se
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params  # xtra-se
@@ -365,6 +365,17 @@ class LongitudinalPlanner:
     # the gentle launch ceiling DIRECTLY on the output so it binds on the first cycle. Reduce-only (min);
     # the ceiling is always >= launch_accel (0.6) so braking is never touched; Tesla path returns +inf.
     self.output_a_target = min(self.output_a_target, self.veh.gentle_launch_accel(v_ego))
+    # calmfollow-se: steady close following (Xtra / Aggressive) -> no brake pulses for small lead speed changes
+    if not hasattr(self, "calm_follow"):
+      self.calm_follow = CalmFollow()
+    try:
+      t_f = getattr(self, "_t_follow_used", 1.45)
+      if t_f <= 1.3 and not sm['carState'].gasPressed:
+        self.output_a_target = self.calm_follow.update(lead_plan, v_ego, float(self.output_a_target), t_f, self.dt)
+      else:
+        self.calm_follow.a = None
+    except Exception:
+      self.calm_follow.a = None
     self.prev_accel_clip = accel_clip
 
   def publish(self, sm, pm):

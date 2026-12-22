@@ -225,3 +225,52 @@ class FarLeadFilter:
     self.active = True
     return _RadarView(radar_state, _SpeedView(lead, v_ego - use, v_ego), radar_state.leadTwo)
 
+
+
+# calmfollow-se (driver 2026-12-22 11:49): with Xtra (1.0 s) at 130 km/h behind a car that varies its speed by a couple
+# of km/h, the planner alternated -0.2..-0.3 m/s^2 braking, ~0 and +0.1..+0.5 every few seconds, and the Tesla
+# (DAS_setSpeed flips between 0 and max with the sign of the request) made each brake phase a noticeable "dutt".
+# In STEADY following only (gap 0.8..1.6x t_follow, not closing, lead not braking, small requests) the request is
+# low-passed (CF_TAU) and small values inside +-CF_DEAD become an exact 0 (hold). Anything firmer passes at once:
+# a request CF_SNAP below the smoothed one, a closing speed, a braking lead or a short gap ends the calm mode.
+CF_TAU = 1.5              # s
+CF_DEAD = 0.10            # m/s^2
+CF_SNAP = 0.30            # m/s^2: the raw request this much firmer (more braking) -> raw at once
+CF_MIN_A = -0.6           # m/s^2: requests below this are never calmed
+CF_MIN_D = 15.0           # m
+CF_MAX_D = 80.0           # m
+CF_MIN_V = 15.0           # m/s
+CF_MAX_CLOSING = 1.5      # m/s
+CF_LEAD_BRAKE = -1.0      # m/s^2
+CF_GAP = (0.8, 1.6)       # x t_follow
+
+
+class CalmFollow:
+  def __init__(self) -> None:
+    self.a = None
+    self.active = False
+
+  def update(self, lead, v_ego: float, a_raw: float, t_follow: float, dt: float) -> float:
+    self.active = False
+    try:
+      ok = bool(lead.status)
+      d, vl, al = _f(lead.dRel), _f(lead.vLead), _f(lead.aLeadK)
+    except (AttributeError, TypeError, ValueError):
+      ok = False
+    calm = (ok and all(math.isfinite(x) for x in (d, vl, al, v_ego, a_raw, t_follow)) and t_follow > 0.0
+            and CF_MIN_D <= d <= CF_MAX_D and v_ego >= CF_MIN_V and v_ego - vl < CF_MAX_CLOSING
+            and al > CF_LEAD_BRAKE and a_raw > CF_MIN_A
+            and CF_GAP[0] * t_follow <= d / max(v_ego, 1.0) <= CF_GAP[1] * t_follow)
+    if not calm or self.a is None:
+      self.a = a_raw
+      if not calm:
+        return a_raw
+    if a_raw < self.a - CF_SNAP:
+      self.a = a_raw                           # firmer braking wanted: at once
+    else:
+      self.a += (a_raw - self.a) * min(1.0, dt / CF_TAU)
+    out = min(self.a, max(a_raw, 0.0))         # never gas while the planner asks to slow
+    if -CF_DEAD < out < CF_DEAD:
+      out = 0.0
+    self.active = abs(out - a_raw) > 0.01
+    return out
