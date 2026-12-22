@@ -715,7 +715,7 @@ def test_queuesoft_bookmarks_softer_than_logged():
 def test_queuesoft_keeps_a_gap_and_steps_aside_when_tight():
   v = PnwVehicle(FakeCP("TESLA_MODEL_S_HW3", "tesla", op_long=True))
   f = v.queue_soft_floor(_QL(19.0, 5.0, -2.7), 9.4)
-  assert f > -2.5 and v._queue_min_gap(9.4, 19.0, 5.0, -2.7, -(f + 0.15)) >= 0.0     # the floor's own decel keeps >= 3.5 m
+  assert f > -2.5 and v._queue_min_gap(9.4, 19.0, 5.0, -2.7, -(f + 0.05)) >= 0.0     # the floor's own decel keeps >= 3.5 m
   assert _qs(10.0, 6.0, 2.0, -3.0) is None                            # too tight for 3 m/s^2: MPC unlimited
   assert _qs(25.0, 30.0, 20.0, -2.0) is None                          # highway speed: not this rule
   assert _qs(10.0, 30.0, 12.0, 0.5) > -0.3                            # lead faster: nothing to brake for

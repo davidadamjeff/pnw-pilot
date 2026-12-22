@@ -117,9 +117,9 @@ _SOFT_LEAD_HARD_BRAKE = -2.5         # m/s^2 filtered aLeadK: lead braking this 
 # assuming the lead keeps braking as now until it stops.
 _QS_V_MAX = 70.0 / 3.6               # m/s, queue / city speeds only
 _QS_GAP_MIN = 2.0                    # m, closest we accept to a stopped lead (driver: 2 m is enough)
-_QS_GAP_T = 0.3                      # s, + this much time gap while moving
+_QS_GAP_T = 0.2                      # s, + this much time gap while moving
 _QS_K = 1.0
-_QS_MARGIN = 0.15                    # m/s^2
+_QS_MARGIN = 0.05                    # m/s^2 (driver: rather land at 2 m than brake a bit too hard)
 _QS_A_MAX = 3.0                      # m/s^2: needs more than this -> no floor (MPC brakes freely)
 
 # lcroll-se: during a lane change and _LCM_HOLD_S after, roll in behind a car in the new lane instead
