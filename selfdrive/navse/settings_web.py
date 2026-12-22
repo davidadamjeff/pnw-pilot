@@ -25,20 +25,115 @@ GROUPS = [
   ("Navigering, kartor och varningar", ["NavigationSE", "NavSpeedControl", "NavTurnDesires", "DisableLocationServices",
                                         "PoliceReports", "AccidentReports", "HazardReports", "RoadClosureReports",
                                         "EvIncludeLevel2", "DisableEverDrive"]),
-  ("Loggar och uppladdning", ["HaUploadSE", "HaUploadAnyNetwork", "HaUploadCamera", "DeferHDVideoUpload", "RecordFront",
+  ("Loggar och uppladdning", ["HaUploadSE", "HaUploadAnyNetwork", "HaUploadAbroad", "HaUploadCamera", "DeferHDVideoUpload", "RecordFront",
                               "RecordAudio"]),
   ("Visning", ["IsMetric"]),
 ]
 
 SELECTS = {
-  "Personality": ("Körstil", "Xtra = Aggressive med 1,0 s lucka.", ["Xtra", "Aggressive", "Standard", "Relaxed"]),
-  "CESMode": ("CES-läge", "Byter själv mellan vanligt läge och experimentläge. Av = kurvinbromsningen kör ändå, mjukare.",
-              ["Av", "Light", "Standard"]),
-  "AutoSpeedReduce": ("Sänk farten automatiskt", "", ["Av", "Polis", "Polis + gränser"]),
-  "RainMode": ("Regn", "Lägre kurvfart i regn.", ["Inget", "Lätt", "Kraftigt"]),
-  "DmMode": ("Förarövervakning", "", ["Default", "Highway", "Relaxed"]),
+  "Personality": ("Körstil", "Avstånd och hur snabbt den gasar och bromsar efter bilen framför. Kan också bytas med "
+                  "avståndsknappen på ratten.", ["Xtra", "Aggressiv", "Standard", "Avslappnad"]),
+  "CESMode": ("CES-läge", "CES växlar själv mellan lugnt läge (vit ratt) och experimentläge, som kör mer själv: bromsar för "
+              "rödljus, längre avstånd i låg fart. Påverkar bara fart och broms, aldrig styrning.", ["Av", "Lätt", "Standard"]),
+  "AutoSpeedReduce": ("Sänk farten automatiskt", "Sänker farthållarens fart själv och höjer tillbaka till din inställda fart "
+                      "efteråt. Höjer aldrig över din inställda fart.", ["Av", "Polis", "Polis + gränser"]),
+  "RainMode": ("Regn", "Extra långsamt i kurvor när det regnar. Ställ tillbaka när vägen är torr.", ["Inget", "Lätt", "Kraftigt"]),
+  "DmMode": ("Förarövervakning", "Hur länge du får titta bort innan den varnar. Stängs aldrig av helt.",
+             ["Vanlig", "Motorväg", "Avslappnad"]),
   "RgOffset": ("Rettungsgasse-avstånd", "Hur långt åt sidan i kö (cm). Samma som − / + på skärmen.",
                ["30", "40", "50", "60", "70", "80", "90", "100"]),
+}
+
+# Swedish texts for the phone page: (title, description). A key missing here falls back to the screen's English text.
+SV = {
+  "HideCESDebug": ("Dölj CES-rutan", "Döljer informationsrutan nere till höger under körning (läge, kurvor, kurvinbromsning, "
+                   "kartstatus). PÅ = rutan syns inte. AV = den syns (även KURVOR-rutan när CES är av)."),
+  "DisableVtsc": ("Stäng av kurvinbromsning", "PÅ = bilen saktar INTE in själv före kurvor, du bromsar själv. "
+                  "AV (normalt) = den saktar in mjukt före kurvor med hjälp av kameran och kartan. Fungerar även med CES av."),
+  "VtscMapCurves": ("Kurvor från kartan", "PÅ = kurvinbromsningen använder också kurvor ur kartan (OpenStreetMap), så den kan "
+                    "börja sakta in innan kameran ser kurvan. Stäng AV om den bromsar för kurvor som inte finns eller för tidigt."),
+  "DisableVtscVision": ("Stäng av kamerans kurvinbromsning", "PÅ = bara kartans kurvor används, kameran bromsar inte för kurvor. "
+                        "Använd om den bromsar för kurvor som inte finns. Är både detta och kartkurvor avstängda bromsar inget för kurvor."),
+  "DisableCurveLanePos": ("Stäng av placering i kurvor", "Gäller bara vägar med en fil åt vardera hållet (enligt kartan; utan karta "
+                          "under 105 km/h). AV (normalt) = i vänsterkurvor håller bilen upp till 20 cm åt höger, bort från mittlinjen; "
+                          "i högerkurvor upp till 15 cm åt vänster, bort från vägkanten. PÅ = bilen ligger där modellen vill."),
+  "Ces2Core": ("CES2 (test)", "Ny beslutsmotor för CES. AV (normalt) = gamla CES bestämmer och CES2 körs bara i bakgrunden för "
+               "jämförelse i loggen. PÅ = CES2 bestämmer. Låt vara AV."),
+  "CESTurns": ("CES2: blinkers vid sväng", "Bara för CES2: under ca 90 km/h byter blinkers (utan filbyte) till experimentläge "
+               "under svängen. Ingen effekt med CES av."),
+  "NudgeForLaneChange": ("Kräv ratt-tryck vid filbyte", "AV (normalt) = på motorväg / över ca 70 km/h byter bilen fil på bara "
+                         "blinkers (håll ca 0,75 s; spärras om döda vinkeln ser en bil). I lägre fart krävs alltid ett lätt tryck på "
+                         "ratten. PÅ = kräv ratt-tryck överallt."),
+  "DisengageOnBrake": ("Släpp styrningen vid broms", "PÅ (vanligt openpilot) = när du bromsar slutar openpilot även styra. "
+                       "AV = den fortsätter styra medan du bromsar och farthållaren återupptas själv efteråt. "
+                       "Gäller egentligen Ford Lightning; på Teslan styr bilens egen logik detta."),
+  "DisableLaneCentering": ("Stäng av filcentrering", "Filcentreringen puttar försiktigt bilen mot mitten av filen när båda "
+                           "linjerna syns tydligt. PÅ = stäng av den (nödutgång om styrningen känns fel)."),
+  "DisengageOnAccelerator": ("Koppla ur vid gaspådrag", "PÅ = trycker du på gasen kopplas openpilot ur helt. "
+                             "AV = den fortsätter styra och tar tillbaka farten när du släpper gasen."),
+  "IsLdwEnabled": ("Varna vid filavvikelse", "Varnar om bilen glider över en linje utan blinkers, över 50 km/h, när openpilot "
+                   "inte är inkopplat."),
+  "AlwaysOnDM": ("Förarövervakning alltid", "Övervaka föraren (blick/telefon) även när openpilot inte är inkopplat."),
+  "RecordFront": ("Spela in och ladda upp förarkameran", "Laddar upp video från förarkameran till comma för att förbättra "
+                  "förarövervakningen. AV = ingen förarvideo sparas för uppladdning."),
+  "RecordAudio": ("Spela in ljud", "Spelar in mikrofonljud under körning; ljudet följer med i dashcam-videon i comma connect."),
+  "IsMetric": ("Metriska enheter", "PÅ = km/h och meter. AV = mph."),
+  "NoSpeedLimitDisplay": ("Dölj hastighetsgräns", "PÅ = ingen hastighetsskylt eller varning på skärmen. AV = gränsen från "
+                          "kartan visas och blinkar när den sänks (kräver GPS och nedladdad karta)."),
+  "DisableLocationServices": ("Dölj 'händer framåt'", "Rutan nere till vänster på motorväg med närmaste polis (Waze), rastplats "
+                              "och snabbladdare. Bara visning, påverkar aldrig körningen. PÅ = dölj den."),
+  "PoliceReports": ("Polis (Waze)", "Visar polisrapporter från Waze framåt. Kollar bara på längre körningar (efter 30 min, "
+                    "eller 10 min över 80 km/h) och sedan en gång i timmen, så gratiskvoten räcker. Kräver internet i bilen. "
+                    "AV = inga uppslag alls (då fungerar inte heller olyckor/hinder/avstängningar nedan)."),
+  "AccidentReports": ("Olyckor (Waze)", "Visar olyckor framåt. Samma uppslag som polis, kostar ingen extra kvot. Bara visning."),
+  "HazardReports": ("Hinder (Waze)", "Visar stillastående bilar, föremål, potthål, vägarbeten, avstängda filer och väder framåt. "
+                    "Samma uppslag som polis. Bara visning."),
+  "RoadClosureReports": ("Avstängda vägar (Waze)", "Visar avstängda vägar framåt. Samma uppslag som polis. Bara visning."),
+  "EvIncludeLevel2": ("Visa långsamma laddare", "Visa även vanliga AC-laddare (typ 2) i laddraden, inte bara snabbladdare."),
+  "DisableEverDrive": ("Dölj EverDrive", "Gäller en extra laddare på Ford-truckar; syns aldrig på Teslan. Spelar ingen roll."),
+  "HaUploadSE": ("Ladda upp loggar till Home Assistant", "Kopierar körloggarna till din Home Assistant när comman har nät. "
+                 "Håller koll på vad som redan skickats."),
+  "HaUploadAnyNetwork": ("Ladda upp på alla nät", "PÅ = ladda upp även via mobilens hotspot (ca 10 MB per körminut). "
+                         "AV = bara på vanligt wifi."),
+  "HaUploadAbroad": ("Ladda upp utomlands via hotspot", "PÅ = ladda upp via mobildata (hotspot) även utanför Sverige. "
+                     "AV = via mobildata bara när GPS:en säger Sverige; vanligt wifi utomlands (hotell) laddar ändå upp. "
+                     "Utan GPS används senast kända land."),
+  "HaUploadCamera": ("Ta med lågupplöst video", "Kopierar även den lågupplösta vägvideon (ca 2 MB per minut) till Home Assistant."),
+  "DeferHDVideoUpload": ("Vänta med HD-video", "PÅ = de stora HD-videofilerna laddas inte upp; loggar och lågupplöst video "
+                         "laddas upp som vanligt. Stäng AV så skickas de sparade filerna (om de inte hunnit raderas)."),
+  "RettungsgasseSE": ("Räddningsgata i kö", "I stillastående kö på väg med flera filer visas knappar Vänster / Höger / X. Den "
+                      "föreslår sida enligt tysk regel (vänstra filen åt vänster, alla andra åt höger) och väljer själv efter 6 s. "
+                      "Bilen flyttar sig då åt den sidan (avståndet nedan, högst 15 cm över linjen, stannar 30 cm från det "
+                      "parkeringssensorerna ser) och glider tillbaka över 40 km/h."),
+  "UltrasonicAssist": ("Ultraljud vid sidan", "Använder parkeringssensorerna i fart: flyttar sig lite i filen bort från bilar "
+                       "och räcken närmare än 1,25 m och glider sakta tillbaka, och spärrar filbyte mot en sida där något är "
+                       "bredvid. AV = inget av det."),
+  "NavigationSE": ("Navigering", "Sväng-för-sväng-navigering (Mapbox, svensk text, trafikläge). Välj mål på telefonen "
+                   "(fliken Navigering). Rutten syns uppe till vänster under körning."),
+  "NavSpeedControl": ("Sakta in för svängar i rutten", "Saktar in före svängar (ca 25 km/h), rondeller (ca 30) och U-svängar "
+                      "på rutten. Bara sänkning; kräver att 'Sänk farten automatiskt' inte är Av. Gasen vinner alltid."),
+  "NavTurnDesires": ("Ruttens svängar till modellen (test)", "Berättar nästa manöver för körmodellen: sväng (under 50 km/h, bara "
+                     "när DINA blinkers visar samma håll) och håll vänster/höger vid avfarter (bara medan du puttar ratten dit). "
+                     "Experimentellt, modellen kan strunta i det."),
+}
+
+# per option: what each button does
+SV_OPTS = {
+  "Personality": ["1,0 s lucka i alla farter, kör lika mjukt som Standard",
+                  "Kortare avstånd, snabbare med gas och broms",
+                  "Rekommenderat, normalt avstånd",
+                  "Längre avstånd till bilen framför"],
+  "CESMode": ["Ingen automatisk växling; kurvinbromsningen körs ändå (mjuk inställning). Vit ratt.",
+              "Växlar mjukt till experimentläge bara när det behövs mest",
+              "Växlar till experimentläge för snäva kurvor, stadskörning, rödljus och långsammare bil framför. Gul ikon = växlat."],
+  "AutoSpeedReduce": ["Ändrar aldrig farten själv",
+                      "Polis ca 30 s framåt: sänk till gränsen + 8 km/h, tillbaka efteråt. Fasta fartkameror: sänk till gränsen ca 20 s före.",
+                      "Som Polis, och följer dessutom sänkta hastighetsgränser med samma andel (och höjer igen när gränsen höjs)"],
+  "RainMode": ["Ingen ändring", "Ca 5 km/h långsammare genom kurvor", "Ca 8 km/h långsammare genom kurvor"],
+  "DmMode": ["Vanlig förarövervakning överallt",
+             "Lite mer tid på motorväg (30 s blick, 60 s telefon), annars vanlig",
+             "Mest tid överallt (bara om aktiverat i inställningsfilen)"],
+  "RgOffset": None,
 }
 
 
@@ -120,13 +215,14 @@ def list_settings(params, toggles: dict | None = None) -> list:
       if k in SELECTS:
         title, desc, opts = SELECTS[k]
         items.append({"key": k, "type": "select", "title": title, "desc": desc, "options": opts,
-                      "value": _select_value(params, k)})
+                      "opt_desc": SV_OPTS.get(k) or [], "value": _select_value(params, k)})
       elif k in toggles:
         try:
           val = bool(params.get_bool(k))
         except Exception:
           continue
-        items.append({"key": k, "type": "bool", "title": toggles[k][0], "desc": toggles[k][1], "value": val})
+        title, desc = SV.get(k, toggles[k])
+        items.append({"key": k, "type": "bool", "title": title, "desc": desc, "value": val})
       else:
         continue
       placed.add(k)

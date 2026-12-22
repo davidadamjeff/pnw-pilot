@@ -335,12 +335,14 @@ summary::after{content:"›";transition:transform .2s;color:var(--dim)}details[o
 .sw input:checked+span{background:var(--acc)}.sw input:checked+span::after{transform:translateX(22px)}
 .seg{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}.seg button{flex:1;min-width:44px;padding:9px 4px;border:0;border-radius:8px;
  background:#2c3035;color:var(--fg);font-size:14px}.seg button.on{background:var(--acc);color:#000;font-weight:600}
+.od{color:#cfd;font-size:14px;margin-top:6px}
 .cnt{color:var(--dim);font-weight:400;font-size:14px;margin-left:auto;margin-right:10px}
 #toast{position:fixed;left:12px;right:12px;bottom:16px;padding:12px;border-radius:10px;background:var(--acc);color:#000;font-weight:600;
  transform:translateY(160%);transition:transform .25s}#toast.show{transform:none}#toast.bad{background:var(--bad)}
 </style></head><body>
 <div class="row"><h1>⚙️ Inställningar</h1><a href="/">🧭 Navigering</a></div>
-<div class="d" style="display:block;margin:-6px 0 8px">Samma som Settings → Toggles på comman. Tryck på en rad för förklaring.
+<div class="d" style="display:block;margin:-6px 0 8px">Samma som Settings → Toggles på comman. Tryck på en rad för förklaring
+ (PÅ = grön). Under varje flerval står vad det valda alternativet gör.
  En del ändringar gäller först efter omstart.</div>
 <div id="g">Laddar…</div><div id="toast"></div>
 <script>
@@ -352,8 +354,9 @@ function draw(groups){$("#g").innerHTML=groups.map((g,gi)=>{const on=g.items.fil
  return `<details data-n="${esc(g.name)}" ${open.has(g.name)?"open":""}><summary>${esc(g.name)}<span class="cnt">${nb?on+"/"+nb+" på":""}</span></summary>`+
  g.items.map(i=>`<div class="it" onclick="if(!event.target.closest('label,button'))this.classList.toggle('open')">`+(i.type==="bool"?
   `<div class="row"><div class="t">${esc(i.title)}</div><label class="sw"><input type="checkbox" ${i.value?"checked":""} onchange="set('${i.key}',this.checked,this)"><span></span></label></div>`:
-  `<div class="t">${esc(i.title)}</div><div class="seg">${i.options.map((o,k)=>`<button class="${k===i.value?"on":""}" onclick="set('${i.key}',${k},this)">${esc(o)}</button>`).join("")}</div>`)+
-  (i.desc?`<div class="d">${esc(i.desc)}</div>`:"")+`</div>`).join("")+`</details>`}).join("");
+  `<div class="t">${esc(i.title)}</div><div class="seg">${i.options.map((o,k)=>`<button class="${k===i.value?"on":""}" onclick="set('${i.key}',${k},this)">${esc(o)}</button>`).join("")}</div>`+
+  (i.opt_desc&&i.opt_desc[i.value]?`<div class="od">→ ${esc(i.opt_desc[i.value])}</div>`:""))+
+  (i.desc||(i.opt_desc||[]).length?`<div class="d">${esc(i.desc)}${(i.opt_desc||[]).map((d,k)=>`<br>• <b>${esc(i.options[k])}</b>: ${esc(d)}`).join("")}</div>`:"")+`</div>`).join("")+`</details>`}).join("");
  document.querySelectorAll("details").forEach(d=>d.addEventListener("toggle",()=>{d.open?open.add(d.dataset.n):open.delete(d.dataset.n);
   localStorage.setItem("wsopen",JSON.stringify([...open]))}))}
 async function load(){try{const r=await fetch("/api/settings");if(!r.ok)throw new Error(r.status);draw((await r.json()).groups)}

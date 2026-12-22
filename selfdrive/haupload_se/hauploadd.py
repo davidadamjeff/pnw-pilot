@@ -25,11 +25,13 @@ import cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.hardware.hw import Paths
+from openpilot.selfdrive.haupload_se.sweden import in_sweden
 
 BASE = "/data/pnw/haupload"
 CFG_FILE = f"{BASE}/config.json"
 STATE_FILE = f"{BASE}/state.json"
 STATUS_FILE = f"{BASE}/status.json"
+COUNTRY_FILE = f"{BASE}/country.json"   # last known in/out of Sweden, survives reboots (a parked car has no fix)
 KIND_ORDER = ("qlog.zst", "rlog.zst", "qcamera.ts")   # small and useful first
 MAX_FAILS = 3          # per file per run; a file that keeps failing is skipped until the next restart
 SETTLE_S = 120          # a segment is final once nothing in it changed for this long
@@ -90,6 +92,49 @@ def any_network(params):
     return bool(params.get_bool("HaUploadAnyNetwork"))
   except Exception:      # key not built yet on this device: the owner's choice is "always upload"
     return True
+
+
+def abroad_ok(params):
+  try:
+    return bool(params.get_bool("HaUploadAbroad"))
+  except Exception:
+    return True
+
+
+def last_position():
+  """(lat, lon) from LastGPSPosition (mem store first, then persistent), or None."""
+  for store in (Params("/dev/shm/params"), Params()):
+    try:
+      raw = store.get("LastGPSPosition")
+      if not raw:
+        continue
+      p = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+      return float(p["latitude"]), float(p["longitude"])
+    except Exception:
+      continue
+  return None
+
+
+def in_sweden_now():
+  """True/False from the current position; with no position the last known answer (country.json);
+  never known = None."""
+  pos = last_position()
+  if pos is not None:
+    se = in_sweden(*pos)
+    if load_json(COUNTRY_FILE, {}).get("sweden") != se:
+      save_json(COUNTRY_FILE, {"sweden": se, "t": time.time()})
+    return se
+  return load_json(COUNTRY_FILE, {}).get("sweden")
+
+
+def costs_data(network_type, metered, ip):
+  """Mobile data: the phone hotspot, a metered link or a cell modem. Plain Wi-Fi (home, hotel) is free."""
+  if network_type != WIFI or metered:
+    return True
+  try:
+    return any(ipaddress.ip_address(ip) in n for n in HOTSPOT_NETS)
+  except ValueError:
+    return False
 
 
 def net_name(network_type, ip):
@@ -247,6 +292,13 @@ def main():
       up.base = None
       save_json(STATUS_FILE, {"state": "waiting for network", "t": time.time(), "uploaded_session": up.uploaded_session})
       time.sleep(15)
+      continue
+    # mobile data abroad (Swedish plan: unlimited at home, 50 GB in the EU): only in Sweden unless allowed
+    if ip and costs_data(ds.networkType, ds.networkMetered, ip) and not abroad_ok(params) and in_sweden_now() is not True:
+      up.base = None
+      save_json(STATUS_FILE, {"state": "paused abroad (mobile data)", "t": time.time(),
+                              "uploaded_session": up.uploaded_session})
+      time.sleep(30)
       continue
     if up.base is None:
       up.base = up.pick_base(cfg)

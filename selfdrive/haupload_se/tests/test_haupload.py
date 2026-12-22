@@ -77,3 +77,11 @@ def test_upload_sends_bytes_with_length(tmp_path, monkeypatch):
     assert isinstance(sent["data"], bytes) and len(sent["data"]) == size
     assert "Content-Length" not in sent["headers"] and sent["headers"]["X-Size"] == str(size)
     assert u.done[f"00000001--a--{size}/qlog.zst"] == size
+
+
+def test_sweden_border():
+  from openpilot.selfdrive.haupload_se.sweden import in_sweden
+  for lat, lon in [(59.33, 18.07), (55.6, 13.0), (67.86, 20.23), (57.64, 18.3), (56.05, 12.69), (55.43, 13.82)]:
+    assert in_sweden(lat, lon)
+  for lat, lon in [(59.91, 10.75), (55.68, 12.57), (65.85, 24.18), (60.1, 19.94), (51.3, 9.5), (59.12, 11.39)]:
+    assert not in_sweden(lat, lon)

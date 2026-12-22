@@ -215,6 +215,10 @@ DESCRIPTIONS = {
     "alongside (and glides back slowly), " +
     "and holds a lane change while something is beside you on that side. Off = neither."
   ),
+  "HaUploadAbroad": tr_noop(
+    "Also upload over mobile data (phone hotspot) outside Sweden. Off = mobile data only while the GPS says Sweden; " +
+    "ordinary Wi-Fi abroad still uploads. With no GPS yet it uses the last known country; never known = wait."
+  ),
   "HaUploadAnyNetwork": tr_noop(
     "Upload on any connection, including the phone hotspot and metered networks (about 10 MB per minute of driving). " +
     "Off = only on unmetered Wi-Fi."
@@ -489,6 +493,12 @@ class TogglesLayout(Widget):
       "HaUploadAnyNetwork": (
         lambda: tr("Upload on Any Connection (Hotspot Too)"),
         DESCRIPTIONS["HaUploadAnyNetwork"],
+        "speed_limit.png",
+        False,
+      ),
+      "HaUploadAbroad": (
+        lambda: tr("Upload Abroad on Hotspot"),
+        DESCRIPTIONS["HaUploadAbroad"],
         "speed_limit.png",
         False,
       ),

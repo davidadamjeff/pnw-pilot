@@ -292,6 +292,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"RgState", {CLEAR_ON_MANAGER_START, JSON}},     // rgasse-se: controlsd -> UI, mem-param
     {"RgChoice", {CLEAR_ON_MANAGER_START, JSON}},    // rgasse-se: UI -> controlsd (side + monotonic time), mem-param
     {"UltrasonicSides", {CLEAR_ON_MANAGER_START, JSON}}, // ussassist-se: card -> controlsd side distances, mem-param
+    {"HaUploadAbroad", {PERSISTENT, BOOL, "0"}},     // haupload-se: mobile-data upload outside Sweden too. Off = mobile data only in Sweden (GPS).
     {"HaUploadAnyNetwork", {PERSISTENT, BOOL, "1"}}, // haupload-se: upload on any link (hotspot/metered too). Off = unmetered Wi-Fi only.
     {"HaUploadCamera", {PERSISTENT, BOOL, "0"}},
     {"XtraFollow", {PERSISTENT, BOOL, "0"}},        // xtra-se: "Xtra" personality = Aggressive + 1.0 s highway gap + Standard smoothness.    // haupload-se: also copy qcamera.ts (low-res road video, ~2 MB/min). Default OFF.
