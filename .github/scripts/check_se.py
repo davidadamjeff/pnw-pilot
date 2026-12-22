@@ -63,7 +63,7 @@ MARKERS = {
   "selfdrive/ui/onroad/dark_button.py": ["class DarkButton"],
   "selfdrive/ui/ui_state.py": ["self.screen_dark", "ui_state.screen_dark"],
   "selfdrive/ui/onroad/rgasse_card.py": ["class RettungsgasseCard", "RgChoice", "RgPos", "Rettungsgasse  ▴"],
-  "selfdrive/controls/lib/lcguard_pnw.py": ["class LaneChangeLeadGuard", "def overtake_floor", "class FarLeadFilter", "def _slope"],
+  "selfdrive/controls/lib/lcguard_pnw.py": ["class LaneChangeLeadGuard", "def overtake_floor", "class FarLeadFilter", "def _slope", "FL_USE_DOWN"],
   "selfdrive/controls/lib/uss_pnw.py": ["class UltrasonicSides", "class LeanAway", "class LeanSteer", "class CurveBias"],
   "selfdrive/controls/lib/longitudinal_planner.py": ["self.lc_guard.update(", "self.far_lead.update(", "rs_far.leadOne", "overtake_floor(lead_plan", "self.mpc.update(radar_plan", "XtraFollow", "xtra=xtra", "lane_change_t_follow(", "chase_accel_cap(", "soft_approach_floor(", "lane_change_roll_floor(", "match_speed_floor("],
   "selfdrive/selfdrived/selfdrived.py": ["XtraFollow", 'pers = "xtra"'],

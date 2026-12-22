@@ -50,7 +50,7 @@ def test_new_far_lead_after_jump_not_braked_then_rate_decides():
   out = _run(f, [(90.0, V - 5.5)] * 10)                          # jumped to a new car 0.5 s ago
   assert f.active and out.leadOne.vLead == V
   out = _run(f, [(90.0 - 1.0 * i * DT, V - 5.5) for i in range(60)])   # then closes 1 m/s
-  assert abs(out.leadOne.vLead - (V - 1.0)) < 0.35
+  assert abs(out.leadOne.vLead - (V - 5.5 / 1.5)) < 0.4         # farlead3: share = 1 m/s / 1.5 m/s of 5.5
 
 
 def test_jittery_far_lead_that_really_closes_is_braked_for():
@@ -63,5 +63,7 @@ def test_jittery_far_lead_that_really_closes_is_braked_for():
     d = d0 - (v - vl) * i * DT + (9.0 if (i // 3) % 2 else -9.0)    # +-9 m jitter
     rs = NS(leadOne=NS(status=True, dRel=d, vLead=vl, vLeadK=vl, vRel=vl - v, aLeadK=0.0), leadTwo=NS(status=False))
     views.append(f.update(rs, v, DT))
-  late = [x.leadOne.vLead for x in views[int(2.0 / DT):]]
-  assert all(abs(x - vl) < 1e-6 for x in late)        # believed as is after the first second or so
+  late = [x.leadOne.vLead for x in views[int(3.0 / DT):]]
+  assert all(abs(x - vl) < 1e-6 for x in late)        # believed as is after ~2.5 s (1 s new + ramp)
+  steps = [abs(a.leadOne.vLead - b.leadOne.vLead) for a, b in zip(views, views[1:])]
+  assert max(steps) <= 0.31                            # never a jump in the closing speed used (0.3 = hand-back)

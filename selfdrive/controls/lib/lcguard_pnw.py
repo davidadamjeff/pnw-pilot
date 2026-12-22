@@ -142,12 +142,17 @@ FL_JUMP_M = 25.0          # m (or FL_JUMP_FRAC of the distance) change in one ti
 FL_JUMP_FRAC = 0.30
 FL_RATE_S = 3.0           # s window for the distance trend (least squares: the far camera distance jitters 10-20 m)
 FL_MIN_SPAN = 1.0         # s of history before the trend is used
-FL_TRUST_CLOSING = 1.0    # m/s: the distance shrinks faster than this -> the model's closing speed is believed as is
+FL_TRUST_CLOSING = 1.5    # m/s: the distance shrinks this fast -> the model's closing speed is believed in full
+FL_USE_RATE = 3.0         # m/s per s: how fast the closing speed used may grow (more braking)
+FL_USE_DOWN = 1.0         # m/s per s: how fast it may shrink (braking released slowly: no on/off pulses)
 FL_MIN_V = 15.0           # m/s
 # farlead2-se (2026-12-22 11:38): the first version reset on every 8 m distance step. A car 110 m ahead jitters
 # 85 <-> 102 m in the far field, so it was "new" nearly all the time and got no closing speed at all while we
 # closed on it at 15 km/h; the braking then came late and hard (-1.36 m/s^2 at 25 m). Now: a 3 s trend that the
 # jitter cannot fool, a reset only for a real jump, and the filter only acts while the distance is NOT shrinking.
+# farlead3-se (11:46): the trust switch flipped with the trend (jitter around 0) -> braking pulsed -0.58/-0.22/-0.6.
+# Now the share of the model's closing speed grows with the measured shrink rate (0 at 0, all at FL_TRUST_CLOSING)
+# and the value used is rate limited.
 
 
 def _slope(hist) -> float:
@@ -177,6 +182,7 @@ class FarLeadFilter:
     self.t = 0.0
     self.new_until = 0.0
     self.active = False
+    self.use = None                            # closing speed used last tick (m/s), None = not filtering
 
   def update(self, radar_state, v_ego: float, dt: float):
     self.t += dt
@@ -200,17 +206,21 @@ class FarLeadFilter:
       self.hist.pop(0)
     closing = v_ego - vl                       # model, m/s (> 0 = closing)
     if d < FL_MIN_D or v_ego < FL_MIN_V or closing <= 0.0 or d / closing < FL_MIN_TTC:
+      self.use = None
       return radar_state
     if self.t < self.new_until:
-      use = 0.0
+      target = 0.0
+    elif self.hist[-1][0] - self.hist[0][0] < FL_MIN_SPAN:
+      target = closing if self.use is None else self.use
     else:
-      if self.hist[-1][0] - self.hist[0][0] < FL_MIN_SPAN:
-        return radar_state
-      rate_closing = -_slope(self.hist)
-      if rate_closing >= FL_TRUST_CLOSING:
-        return radar_state                     # the distance really shrinks: believe the model
-      use = max(0.0, min(closing, rate_closing))
-    if use >= closing - 0.3:
+      share = min(1.0, max(0.0, -_slope(self.hist) / FL_TRUST_CLOSING))   # 0 = not shrinking, 1 = clearly shrinking
+      target = closing * share
+    prev = closing if self.use is None else self.use
+    use = min(closing, max(0.0, prev + min(max(target - prev, -FL_USE_DOWN * dt), FL_USE_RATE * dt)))
+    if self.t < self.new_until and self.use is None:
+      use = 0.0                                # a new far car: start from no braking
+    self.use = use
+    if use >= closing - 0.1:
       return radar_state
     self.active = True
     return _RadarView(radar_state, _SpeedView(lead, v_ego - use, v_ego), radar_state.leadTwo)
