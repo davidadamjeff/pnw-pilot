@@ -808,3 +808,13 @@ def test_gaprestore_reopens_a_cut_short_gap():
   assert veh.queue_soft_floor(lead, 33.6, 1.3) <= -0.35             # now: may brake gently to reopen it
   ok = FakeLead(d_rel=40.0, v_lead_k=33.3, a_lead_k=0.0)            # 0.75 of 46 m or more: unchanged
   assert veh.queue_soft_floor(ok, 33.6, 1.3) == veh.queue_soft_floor(ok, 33.6)
+
+
+def test_cutbehind_counts_a_slower_car_moving_in_beside_the_lead():
+  f = PnwVehicle.side_radar_cap
+  now = 50.0
+  info = {"t": now, "cut": [48.2, 31.14, 1], "lc": None}                 # A7 15:35:02
+  assert f(info, 34.32, 46.2, now) is None                               # old: skipped (lead 46.2 m)
+  c = f(info, 34.32, 46.2, now, 32.8)                                    # lead at 118 km/h, cut car 112
+  assert c is not None and c <= -0.3
+  assert f(info, 34.32, 46.2, now, 30.0) is None                         # cut car faster than the lead: no

@@ -1196,7 +1196,7 @@ class PnwVehicle:
     return worst
 
   @staticmethod
-  def side_radar_cap(info, v_ego: float, lead_d: float | None, now: float) -> float | None:
+  def side_radar_cap(info, v_ego: float, lead_d: float | None, now: float, lead_v: float | None = None) -> float | None:
     """sideradar-se: accel ceiling (m/s^2) from neighbour-lane radar cars, or None.
     info: the SideRadar mem param {"t", "cut": [d, vL] | None, "lc": [d, vL] | None} written by radard.
     cut: a car within 50 m drifting into our lane -> lift off early and roll (at least -0.15, at most -1.0), unless it
@@ -1209,7 +1209,10 @@ class PnwVehicle:
       cut = info.get("cut")
       if cut:
         d, vl = float(cut[0]), float(cut[1])
-        if vl < v_ego + 1.0 and (lead_d is None or lead_d > d - 2.0):
+        # cutbehind-se (A7 15:35:02): a car moving in level with / just past the lead but slower than it ends up
+        # between us -> it counts too (missed by 0.0 m, then -1.9 m/s^2 six seconds later)
+        between = lead_v is not None and vl < float(lead_v) - 0.5 and lead_d is not None and lead_d > d - 15.0
+        if vl < v_ego + 1.0 and (lead_d is None or lead_d > d - 2.0 or between):
           room = d - (_SR_GAP_MIN + 1.0 * vl)
           need = (v_ego - vl) ** 2 / (2.0 * max(room, 5.0)) if vl < v_ego else 0.0
           caps.append(-min(max(need, _SR_CUT_COAST), _SR_MAX_DECEL))

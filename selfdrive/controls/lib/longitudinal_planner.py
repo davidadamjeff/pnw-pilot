@@ -241,7 +241,8 @@ class LongitudinalPlanner:
       if self._side_on:
         lo = sm['radarState'].leadOne
         self.side_cap = self.veh.side_radar_cap(self._side_mem.get("SideRadar"), v_ego,
-                                                float(lo.dRel) if lo.status else None, time.monotonic())
+                                                float(lo.dRel) if lo.status else None, time.monotonic(),
+                                                float(lo.vLead) if lo.status else None)
         if self.side_cap is not None:
           accel_clip[1] = min(accel_clip[1], self.side_cap)
     except Exception:
