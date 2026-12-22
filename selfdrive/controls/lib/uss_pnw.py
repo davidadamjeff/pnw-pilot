@@ -201,7 +201,7 @@ class CurveBias:
   RATE_IN = 0.15             # m/s
   RATE_OUT = 0.05            # m/s
   MIN_V = 8.0                # m/s
-  UNKNOWN_MAX_V = 25.0       # m/s: only below ~90 km/h (not motorway speeds)
+  UNKNOWN_MAX_V = 29.2       # m/s: only below 105 km/h (country roads at 100, not motorway speeds)
 
   def __init__(self) -> None:
     self.offset = 0.0

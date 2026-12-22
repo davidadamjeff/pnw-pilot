@@ -78,6 +78,7 @@ class VTSCController:
     self._rain_err_t = None    # silentexc3pnw: monotonic time of the last logged RainMode read/push failure (None = never)
     self._rain_err_n = 0       # silentexc3pnw: RainMode read/push failures since that log line
     # ces-i90-2pnw (MTSC): optional pfeiferj map curve fold, gated by VtscMapCurves (default OFF)
+    self._vision_off = False   # curvesplit-se: DisableVtscVision
     self._map_curves = False
     # curvefloor2pnw telemetry — initialised here (not just in cap()) so the fold is inspectable and
     # safe to call standalone; _finish() reads them on every tick including the disabled early-return.
@@ -183,6 +184,11 @@ class VTSCController:
           self.tune = dict(C.GENTLE_PROFILE) if CES.ces_is_gentle(self._mode) else dict(C.DEFAULT_PROFILE)
         # ces-i90-2pnw (MTSC): fold map curves only when VTSC is enabled AND opted-in via the param
         self._map_curves = self._enabled and bool(self.params.get_bool("VtscMapCurves"))
+        # curvesplit-se: the camera part can be switched off on its own (map curves only)
+        try:
+          self._vision_off = bool(self.params.get_bool("DisableVtscVision"))
+        except Exception:
+          self._vision_off = False
         if self._map_curves:
           self._read_map()
         else:
@@ -440,6 +446,8 @@ class VTSCController:
       self._tele_mapk_v = float(mapk_v) if math.isfinite(mapk_v) else 0.0
 
     k_apex, d_apex, v_curve = model_curve_state(model, v_cruise, self.tune['A_LAT_TARGET'])
+    if self._vision_off:                       # curvesplit-se: as on a straight road -- only the map fold can cap
+      k_apex, d_apex, v_curve = 0.0, -1.0, float('inf')
     # vision's own verdict, BEFORE any map fold -- the "independent safety net" claim is only
     # checkable if what vision actually saw is recorded.
     self._tele_vis_k, self._tele_vis_d = float(k_apex), float(d_apex)

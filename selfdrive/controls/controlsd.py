@@ -122,6 +122,7 @@ class Controls:
     self.curve_bias = CurveBias()           # curvebias-se
     self._road_context = ""
     self._uss_on = True
+    self._cb_on = True
     self._uss_sides = None
     self._uss_frame = 0
     # DisableLaneCentering is read at ~1 Hz, not every 100 Hz control tick (see
@@ -264,6 +265,7 @@ class Controls:
     self._uss_frame += 1
     if f % 100 == 0:
       self._uss_on = self.params.get_bool("UltrasonicAssist")
+      self._cb_on = not self.params.get_bool("DisableCurveLanePos")
     if f % 5 == 0 and self._mem_params is not None:
       s = self._mem_params.get("UltrasonicSides")
       self._uss_sides = s if isinstance(s, dict) and time.monotonic() - float(s.get("t", 0.0)) < 0.5 else None
@@ -293,7 +295,7 @@ class Controls:
       curv_ahead = 0.0
     s = (self._uss_sides if self._uss_on else None) or {}
     right_room = min(s.get("rf", 5.0), s.get("rr", 5.0))
-    cb = self.curve_bias.update(lat_free, CS.vEgo, curv_ahead, self._road_context, right_room, DT_CTRL)
+    cb = self.curve_bias.update(lat_free and self._cb_on, CS.vEgo, curv_ahead, self._road_context, right_room, DT_CTRL)
     off = off + cb
     # keep >= 25 cm between the car and either lane line
     try:

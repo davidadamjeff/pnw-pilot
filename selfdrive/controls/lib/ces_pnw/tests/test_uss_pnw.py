@@ -182,7 +182,8 @@ def test_curve_bias_right_on_two_way_roads():
 
 def test_curve_bias_off_on_freeway_unknown_fast_blocked_or_inactive():
   assert cb_run(300, road_context="freeway") == 0.0
-  assert cb_run(300, v_ego=30.0, curv_ahead=2.0 / 900) == 0.0   # unknown road at 108 km/h
+  assert cb_run(300, v_ego=30.0, curv_ahead=2.0 / 900) == 0.0   # 108 km/h
+  assert cb_run(300, v_ego=28.5, curv_ahead=2.0 / 28.5 ** 2) > 0.19   # 103 km/h on a country road
   assert cb_run(300, v_ego=30.0, curv_ahead=2.0 / 900, road_context="city") == 0.0
   assert cb_run(300, road_context="unknown") > 0.19
   assert cb_run(300, right_room=1.3) == 0.0

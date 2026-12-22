@@ -195,6 +195,13 @@ DESCRIPTIONS = {
     "Copy drive logs (qlog and rlog) to your Home Assistant whenever the comma has a connection. " +
     "Keeps track of what is already there, so nothing is sent twice."
   ),
+  "DisableVtscVision": tr_noop(
+    "Turn OFF the camera part of the curve slowdown: it then slows only for curves in the map. " +
+    "Use if it brakes for curves that are not there. With both this and map curves off, nothing slows for curves."
+  ),
+  "DisableCurveLanePos": tr_noop(
+    "Turn OFF keeping a little to the right (up to 20 cm, away from the centre line) in curves below 105 km/h."
+  ),
   "UltrasonicAssist": tr_noop(
     "Uses the car's parking sensors at speed: moves a little away in the lane from cars and barriers close alongside, " +
     "and holds a lane change while something is beside you on that side. Off = neither."
@@ -277,6 +284,18 @@ class TogglesLayout(Widget):
       "VtscMapCurves": (
         lambda: tr("Use Map Curves for Slowdown"),
         DESCRIPTIONS["VtscMapCurves"],
+        "speed_limit.png",
+        False,
+      ),
+      "DisableVtscVision": (
+        lambda: tr("Disable Camera Curve Slowdown"),
+        DESCRIPTIONS["DisableVtscVision"],
+        "speed_limit.png",
+        False,
+      ),
+      "DisableCurveLanePos": (
+        lambda: tr("Disable Keep-Right in Curves"),
+        DESCRIPTIONS["DisableCurveLanePos"],
         "speed_limit.png",
         False,
       ),
