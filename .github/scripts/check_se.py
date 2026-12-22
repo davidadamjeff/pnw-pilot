@@ -53,7 +53,7 @@ MARKERS = {
   "selfdrive/ui/onroad/augmented_road_view.py": ["NavSECard", "self.nav_se_card.handle_tap(mouse_pos)", "self.quick_bar.handle_tap(", "ui_state.screen_dark"],
   "system/manager/process_config.py": ['"navd_se"', '"navweb_se"'],
   "selfdrive/controls/lib/vtsc_pnw/vtsc_controller.py": ['get("DisableVtsc")', "self._enabled = self._long_ok and not vtsc_off", "C.SE_PROFILE", "self.tune.get('MAP_SCALE'", "DisableVtscVision"],
-  "selfdrive/controls/lib/pnw_vehicle.py": ["_CHASE_GAS_GAP_S", "_XTRA_T_FOLLOW", "xtra: bool = False", "def lane_change_t_follow", "def chase_accel_cap", "_CHASE_CLOSE_ACCEL", "def soft_approach_floor", "def match_speed_floor", "class LaneChangeLateral", "def lane_change_roll_floor"],
+  "selfdrive/controls/lib/pnw_vehicle.py": ["_CHASE_LEAD_ACCEL_MAX", "citychase-se", "_CHASE_GAS_GAP_S", "_XTRA_T_FOLLOW", "xtra: bool = False", "def lane_change_t_follow", "def chase_accel_cap", "_CHASE_CLOSE_ACCEL", "def soft_approach_floor", "def match_speed_floor", "class LaneChangeLateral", "def lane_change_roll_floor"],
   "selfdrive/controls/radard.py": ["_V_PRE_TAU", "self.v_pre.update(v_lead)"],
   "selfdrive/controls/controlsd.py": ["self.lc_lateral.update(", "self.lean_steer.update(", "self._uss_lean(", "self.curve_bias.update(", "DisableCurveLanePos", "self._rgasse_step(", "min_v=1.0 if rg_out"],
   "selfdrive/car/card.py": ["self._uss_step(can_list, CS)"],

@@ -88,6 +88,18 @@ _CHASE_CLOSE_ACCEL = 0.2             # m/s^2, gas cap when only closing a gap to
 _CHASE_NEAR_GAP_S = 1.8              # s, catchup-se: at/below this gap the close cap applies in full
 _CHASE_FAR_ACCEL = 0.6               # m/s^2, catchup-se: cap at the edge of the chase range
 _CHASE_CLOSING_LOOKAHEAD_S = 6.0     # s, extra range = closing speed * this (138 vs 110 km/h -> +47 m)
+# citychase-se (2026-12-22 city drive, driver pressed gas ~12 times): three fixes below ~55 km/h.
+#  * a lead pulling away at +1.0..1.3 m/s^2 was followed at the 0.8 cap (gap 13.8 -> 17.8 m in 3 s):
+#    an accelerating, faster lead may now be matched, up to _CHASE_LEAD_ACCEL_MAX;
+#  * the "slowing" hold (no gas) waited for aLeadK > -0.1 even when the lead was already faster than us;
+#  * the close/far gap band (1.8 -> 2.5 s) is a highway band: in town (Xtra t_follow 1.0) 1.8 s is 25 m at
+#    50 km/h, so the 0.2 crawl held a 1.8-2 s gap. In town the band now starts at t_follow + 0.4 s.
+_CHASE_LEAD_ACCEL_MAX = 1.5          # m/s^2, highest gas cap when matching an accelerating, faster lead
+_CHASE_LEAD_ACCEL_MARGIN = 0.3       # m/s^2, cap = lead accel + this
+_CHASE_CITY_V_LO = 13.9              # m/s (50 km/h), city gap band in full below this
+_CHASE_CITY_V_HI = 16.7              # m/s (60 km/h), highway gap band in full above this
+_CHASE_CITY_NEAR_EXTRA_S = 0.4       # s, city near gap = t_follow + this
+_CHASE_CITY_BAND_S = 0.7             # s, city far gap = near + this
 
 # softapproach-se: don't brake much harder than the approach needs. 2026-12-21 (138 km/h onto a car
 # ~25 km/h slower, first seen at ~115 m by the camera): the MPC braked at -1.7 m/s^2 where a constant
@@ -1079,8 +1091,11 @@ class PnwVehicle:
     if not all(math.isfinite(x) for x in (v, d, vl, al)) or d > reach:
       self._chase_slowing = False
       return None
+    # citychase-se: 1 in town (<= 50 km/h), 0 on the highway (>= 60 km/h); highway behaviour is unchanged
+    kc = min(max((_CHASE_CITY_V_HI - v) / (_CHASE_CITY_V_HI - _CHASE_CITY_V_LO), 0.0), 1.0)
     if self._chase_slowing:
-      self._chase_slowing = not (al > -0.1 and vl >= v - 0.3)
+      # citychase-se: in town also released once the lead is clearly faster than us (gap opening)
+      self._chase_slowing = not ((al > -0.1 and vl >= v - 0.3) or (kc > 0.5 and vl > v + 0.5))
     else:
       self._chase_slowing = al < _CHASE_SLOW_ALEAD or vl < v - _CHASE_SLOW_VREL
     if self._chase_slowing:
@@ -1092,16 +1107,22 @@ class PnwVehicle:
       if closing > 0.0 and room > _SOFT_MIN_ROOM and math.isfinite(room):
         return -min(closing * closing / (2.0 * room), 1.0)
       return 0.0
-    if v < _CHASE_MIN_V or d > _CHASE_GAS_GAP_S * max(v, 1.0):
+    # citychase-se: gap band blends from the city band (t_follow-based) to the highway band (1.8 -> 2.5 s)
+    tf = float(t_follow) if math.isfinite(float(t_follow)) else 1.25
+    near_s = _CHASE_NEAR_GAP_S + kc * (min(tf + _CHASE_CITY_NEAR_EXTRA_S, _CHASE_NEAR_GAP_S) - _CHASE_NEAR_GAP_S)
+    far_s = _CHASE_GAS_GAP_S + kc * (near_s + _CHASE_CITY_BAND_S - _CHASE_GAS_GAP_S)
+    if v < _CHASE_MIN_V or d > far_s * max(v, 1.0):
       return None
     # lead no faster than us: we're only closing a gap -> do it gently (2026-12-21: crept from 72 m to
     # 37 m at 0.35 m/s^2 behind a same-speed lead, then had to brake when it eased off).
     if vl > v + 0.5:
-      return _CHASE_MAX_ACCEL
+      # citychase-se: a faster lead that is accelerating may be matched (driving off from lights)
+      match = min(max(_CHASE_MAX_ACCEL, al + _CHASE_LEAD_ACCEL_MARGIN), _CHASE_LEAD_ACCEL_MAX)
+      return _CHASE_MAX_ACCEL + kc * (match - _CHASE_MAX_ACCEL)
     # catchup-se (2026-12-22): the 0.2 cap is for the last part of closing a gap; further back (1.8 -> 2.5 s)
     # it opens up to _CHASE_FAR_ACCEL so catching up a car far ahead does not take forever.
     gap = d / max(v, 1.0)
-    k = min(max((gap - _CHASE_NEAR_GAP_S) / (_CHASE_GAS_GAP_S - _CHASE_NEAR_GAP_S), 0.0), 1.0)
+    k = min(max((gap - near_s) / max(far_s - near_s, 0.1), 0.0), 1.0)
     return _CHASE_CLOSE_ACCEL + k * (_CHASE_FAR_ACCEL - _CHASE_CLOSE_ACCEL)
 
   def soft_approach_floor(self, lead, v_ego: float, t_follow: float) -> float | None:

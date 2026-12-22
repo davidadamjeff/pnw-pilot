@@ -661,3 +661,34 @@ def test_match_floor_fades_out():
   assert veh.match_speed_floor(FakeLead(d_rel=6.0 + 0.85 * v, v_lead_k=v + 1.0), v) == 0.0   # already slower
   mid = veh.match_speed_floor(FakeLead(d_rel=6.0 + 0.625 * v, v_lead_k=v), v)
   assert -3.2 < mid < -1.5                                    # halfway: half of the 3 m/s^2 release
+
+
+# citychase-se (2026-12-22 city drive) -------------------------------------------------------------
+def test_citychase_matches_accelerating_lead_in_town():
+  v = 12.5                                                                            # 45 km/h
+  out = _tesla().chase_accel_cap(FakeLead(d_rel=14.0, v_lead_k=14.0, a_lead_k=1.2), v, 1.0)
+  assert abs(out - 1.5) < 1e-6
+  out = _tesla().chase_accel_cap(FakeLead(d_rel=14.0, v_lead_k=14.0, a_lead_k=0.0), v, 1.0)
+  assert out == pv._CHASE_MAX_ACCEL
+
+
+def test_citychase_highway_unchanged():
+  out = _tesla().chase_accel_cap(FakeLead(d_rel=50.0, v_lead_k=31.0, a_lead_k=1.2), 30.0, 1.0)
+  assert out == pv._CHASE_MAX_ACCEL
+
+
+def test_citychase_slowing_hold_released_when_lead_faster_in_town():
+  veh = _tesla()
+  v = 5.4
+  assert veh.chase_accel_cap(FakeLead(d_rel=17.0, v_lead_k=5.5, a_lead_k=-0.9), v, 1.0) <= 0.0
+  out = veh.chase_accel_cap(FakeLead(d_rel=17.5, v_lead_k=6.2, a_lead_k=-0.2), v, 1.0)   # lead faster, aL still < -0.1
+  assert out is None or out > 0.0
+
+
+def test_citychase_town_gap_band_uses_t_follow():
+  v = 13.9                                                                            # 50 km/h, Xtra t_follow 1.0
+  out = _tesla().chase_accel_cap(FakeLead(d_rel=25.0, v_lead_k=13.9, a_lead_k=0.0), v, 1.0)   # 1.8 s: was 0.2
+  assert out > 0.4
+  assert _tesla().chase_accel_cap(FakeLead(d_rel=30.0, v_lead_k=13.9, a_lead_k=0.0), v, 1.0) is None  # 2.2 s: free
+  out = _tesla().chase_accel_cap(FakeLead(d_rel=18.0, v_lead_k=13.9, a_lead_k=0.0), v, 1.0)   # 1.3 s: close cap
+  assert out == pv._CHASE_CLOSE_ACCEL
