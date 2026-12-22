@@ -30,7 +30,9 @@ BARRIER_MATCH_M = 0.4            # sensor distance within this of the model's ro
 # in steady overtaking traffic. Now only cars really close (< 1.4 m), present for 0.4 s, slower, longer hold.
 CAR_D = [0.8, 1.0, 1.2, 1.4]
 CAR_LEAN = [0.25, 0.15, 0.06, 0.0]
-PERSIST_N = 40                   # ticks (0.4 s): a car counts only at the farthest distance seen over this window
+PERSIST_N = 150                  # ticks (1.5 s): a car counts only at the farthest distance seen over this window --
+                                 # an overtaking car is beside the sensor ~1 s (log 07:59: 0.77 m for one sample), a car
+                                 # or truck driving alongside stays; only the latter is worth moving for
 BARRIER_D = [0.5, 1.0, 1.2, 1.4, 1.6, 1.7]
 BARRIER_LEAN = [0.20, 0.12, 0.08, 0.05, 0.025, 0.0]
 # lateral speed (m/s) by the pushing side's distance; one step faster if it closes in > 0.3 m/s
@@ -101,13 +103,14 @@ class LeanAway:
   def __init__(self) -> None:
     self.offset = 0.0
     self.hold = 0.0
-    self.hist = deque(maxlen=50)                 # (left, right) distances over the last 0.5 s
+    self.hist = deque(maxlen=PERSIST_N)          # (left, right) distances over the last 1.5 s
 
   def _closing(self, i: int, d: float, dt: float) -> float:
     """Lateral closing speed (m/s) over the last ~0.5 s; 0 unless the object was present throughout."""
-    if len(self.hist) < 10 or d >= 4.9 or max(h[i] for h in self.hist) >= 4.9:
+    recent = list(self.hist)[-50:]               # closing over the last 0.5 s
+    if len(recent) < 10 or d >= 4.9 or max(h[i] for h in recent) >= 4.9:
       return 0.0
-    return (self.hist[0][i] - d) / (len(self.hist) * dt)
+    return (recent[0][i] - d) / (len(recent) * dt)
 
   def _push(self, d: float, edge_gap: float | None) -> float:
     if d >= 4.9:

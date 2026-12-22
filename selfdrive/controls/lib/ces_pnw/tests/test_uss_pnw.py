@@ -72,7 +72,7 @@ def run(la, n, s, v=30.0, lg=None, rg=None, active=True):
 
 def test_car_close_left_moves_right():
   la = LeanAway()
-  assert run(la, 39, sides(lf=1.0)) == 0.0     # must be there 0.4 s first
+  assert run(la, 149, sides(lf=1.0)) == 0.0    # must be beside us 1.5 s first
   off = run(la, 61, sides(lf=1.0))
   assert 0.04 < off < 0.06                     # 8 cm/s band at 1.0 m
   off = run(la, 300, sides(lf=1.0))
@@ -93,7 +93,7 @@ def test_far_or_brief_car_ignored():
   la = LeanAway()
   assert run(la, 300, sides(lf=1.6)) == 0.0     # v2: nothing beyond 1.4 m
   la = LeanAway()
-  run(la, 30, sides(lf=1.0))                     # 0.3 s pass-by
+  run(la, 120, sides(lf=0.8))                    # 1.2 s overtaking car
   assert run(la, 100, sides()) == 0.0
 
 
