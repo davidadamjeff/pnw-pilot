@@ -52,6 +52,14 @@ REST_DIR = os.path.join(_DATA, "rest_areas")
 # The police proxy key is a runtime secret -> stays in persistent /data, NOT the repo.
 PROXY_CFG = "/data/pnw/location/police_proxy.json"
 POLL_STATUS_FILE = "/data/pnw/location/police_status.json"   # status-se
+FORCE_FILE = "/data/pnw/location/police_force"                # status-se: "Hämta nu" on the phone page (valid 15 min)
+
+
+def force_requested() -> bool:
+  try:
+    return time.time() - os.path.getmtime(FORCE_FILE) < 900
+  except OSError:
+    return False
 
 
 def load_json_safe(path):
@@ -731,8 +739,11 @@ class PoliceUpdater(threading.Thread):
           self._speed_ok = g.active                          # armed() -> police line shows while the window is open
           gps = self._cur_gps()
           brg = self._cur_bearing()
-          if gps is None or not g.due(now_m, gps, brg):
+          forced = force_requested()
+          if gps is None or not (forced or g.due(now_m, gps, brg)):
             why = g.reason(now_m)
+            if forced:
+              why = "own key: forced, waiting for GPS"
             if g.active and police_budget.quota_left(bs["monthly_cap"]) <= 0:
               why = "own key: month quota used"
             self._hold(why, retain_s=bs["interval_s"] + 900)
@@ -745,6 +756,11 @@ class PoliceUpdater(threading.Thread):
             self._log_poll_state("budget-exhausted", "monthly cap")
             self._stop.wait(POLICE_GATE_RECHECK_S)
             continue
+          if forced:
+            try:
+              os.remove(FORCE_FILE)
+            except OSError:
+              pass
           used = police_budget.record_use()                    # count BEFORE sending: a failed call still costs
           box = police_budget.box_for(gps[0], gps[1], brg, bs)  # roadtrip-se: square, ahead of the car
           g.mark_polled(now_m, box)

@@ -14,6 +14,7 @@ from openpilot.selfdrive.ui.onroad.speed_limit import SpeedLimitRenderer  # mapd
 from openpilot.selfdrive.ui.onroad.ces_status import CesStatusRenderer  # ces2xnor
 from openpilot.selfdrive.ui.onroad.location_services_status import LocationServicesStatusRenderer  # location2pnw
 from openpilot.selfdrive.ui.onroad.rgasse_card import RettungsgasseCard  # rgasse-se
+from openpilot.selfdrive.ui.onroad.uss_indicator import UssIndicator  # ussview-se
 from openpilot.selfdrive.ui.onroad.nav_se_card import NavSECard  # navse
 from openpilot.selfdrive.ui.onroad.everdrive_status import EverDriveStatusRenderer  # everdrive2pnw
 from openpilot.selfdrive.ui.onroad.confidence_ball import ConfidenceBallRenderer  # ball2pnw
@@ -60,6 +61,7 @@ class AugmentedRoadView(CameraView):
     self.location_services_renderer = LocationServicesStatusRenderer()  # location2pnw (lower-left)
     self.nav_se_card = NavSECard()  # navse (top-left, under set speed)
     self.rgasse_card = RettungsgasseCard()  # rgasse-se (bottom centre, in a queue)
+    self.uss_indicator = UssIndicator()  # ussview-se (left/right edge, something within 2.5 m)
     self.everdrive_status_renderer = EverDriveStatusRenderer()  # everdrive2pnw (lower-right, below CES)
     self.confidence_ball_renderer = ConfidenceBallRenderer()  # ball2pnw (right edge, behind CES overlay)
 
@@ -112,6 +114,7 @@ class AugmentedRoadView(CameraView):
     self.ces_status_renderer.render(self._content_rect)  # ces2xnor
     self.everdrive_status_renderer.render(self._content_rect)  # everdrive2pnw (lower-right, below CES)
     self.location_services_renderer.render(self._content_rect)  # location2pnw (lower-left)
+    self.uss_indicator.render(self._content_rect)  # ussview-se
     self.rgasse_card.render(self._content_rect)  # rgasse-se (under the alerts: an openpilot alert covers it)
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)

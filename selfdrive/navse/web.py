@@ -175,6 +175,13 @@ class Handler(BaseHTTPRequestHandler):
         name = hostname.reset() if b.get("reset") else hostname.set_name(b.get("name"))
         cloudlog.event("navse_hostname", name=name, reset=bool(b.get("reset")))
         return self._send(200, {"hostname": name, "url": f"http://{name}.local/{store.web_token()}"})
+      if path == "/api/waze_now":
+        import os as _os
+        _os.makedirs("/data/pnw/location", exist_ok=True)
+        with open("/data/pnw/location/police_force", "w") as f:
+          f.write("1")
+        cloudlog.event("websettings_waze_now")
+        return self._send(200, {"ok": True})
       if path == "/api/settings":
         settings_web.set_setting(Params(), str(b.get("key", "")), b.get("value"))
         cloudlog.event("websettings_set", key=b.get("key"), value=b.get("value"))
@@ -395,13 +402,17 @@ const kv=(k,v,c)=>v==null||v===""?"":`<div class="kv"><span class="k">${esc(k)}<
 const card=(t,b)=>b.trim()?`<div class="card"><h2>${t}</h2>${b}</div>`:"";
 const WZ=s=>String(s||"").replace("own key: next in","nästa om").replace("own key: waiting (30 min / 10 min ≥80)","väntar på lång körning (30 min, eller 10 min över 80)")
  .replace("own key: parked","parkerad").replace("own key: stopped (window kept 60 min)","stopp, fortsätter om du kör inom 60 min")
- .replace("own key: month quota used","månadskvoten är slut");
+ .replace("own key: month quota used","månadskvoten är slut").replace("own key: forced, waiting for GPS","tvingad hämtning väntar på GPS (starta bilen)");
+async function wazeNow(b){if(!confirm("Hämta Waze nu? Det kostar ett av månadens uppslag. Kräver GPS, alltså att bilen är igång."))return;
+ b.disabled=true;b.textContent="Begärd…";try{await fetch("/api/waze_now",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});setTimeout(load,3000)}catch(e){b.textContent="Fel: "+e.message}}
 const ROAD={motorway:"motorväg",trunk:"motortrafikled",primary:"huvudväg",secondary:"landsväg",tertiary:"mindre väg",residential:"bostadsgata"};
 function draw(j){const p=j.position||{},w=j.waze||{},m=j.map||{},u=j.upload||{},s=j.software||{},d=j.device||{},a=j.ahead||{};let h="";
  h+=card("Plats",p.has_fix?kv("Land",p.sweden?"🇸🇪 Sverige":"Utomlands",p.sweden?"ok":"warn")+kv("Kartregion",esc(p.region))+
-  kv("Fart",p.speed_kmh+" km/h")+kv("Position",`<a href="https://maps.apple.com/?q=${p.lat},${p.lon}">${p.lat}, ${p.lon}</a>`):kv("GPS","ingen position än","warn"));
+  kv("Fart",p.speed_kmh+" km/h")+kv("Position",`<a href="https://maps.apple.com/?q=${p.lat},${p.lon}">${p.lat}, ${p.lon}</a>`):kv("GPS","ingen position än","warn")+(p.last_sweden!=null?kv("Senast kända land",(p.last_sweden?"🇸🇪 Sverige":"Utomlands")+
+   (p.last_ago_s!=null?` · ändrades ${ago(p.last_ago_s)}`:"")):""));
  h+=card("Waze",kv("Uppslag denna månad",w.used==null?"?":`${w.used} / ${w.cap}`,w.used>=w.cap?"bad":"")+kv("Senaste hämtning",w.last_poll_ago_s==null?"ingen":ago(w.last_poll_ago_s)+
-  (w.last_poll&&w.last_poll.police!=null?` · ${w.last_poll.police} polis, ${w.last_poll.other} övrigt`:"")+(w.last_poll&&w.last_poll.result&&w.last_poll.result!=="ok"?` · ${esc(w.last_poll.result)}`:""))+kv("Läge",esc(WZ(w.state))));
+  (w.last_poll&&w.last_poll.police!=null?` · ${w.last_poll.police} polis, ${w.last_poll.other} övrigt`:"")+(w.last_poll&&w.last_poll.result&&w.last_poll.result!=="ok"?` · ${esc(w.last_poll.result)}`:""))+kv("Läge",esc(WZ(w.state)))+
+  `<button onclick="wazeNow(this)" style="margin-top:8px;font-size:15px;padding:9px 14px;border:0;border-radius:9px;background:#2c3035;color:#eee">Hämta Waze nu (1 uppslag)</button>`);
  const ah=Object.entries(a).map(([k,v])=>kv({police:"Polis",waze:"Waze",camera:"Fartkamera",ev:"Laddare",rest:"Rastplats"}[k]||k,
   esc([v.label||v.type||v.name||"",v.dist_m!=null?(v.dist_m>=1000?(v.dist_m/1000).toFixed(1)+" km":v.dist_m+" m"):"",v.road||""].filter(Boolean).join(" · ")||v.state))).join("");
  h+=card("Framåt",ah);

@@ -55,6 +55,10 @@ def position(p, mem):
       break
   out = {"has_fix": pos is not None}
   if pos is None:
+    c = _file("/data/pnw/haupload/country.json")   # last known country (the uploader keeps it across reboots)
+    if isinstance(c, dict) and c.get("sweden") is not None:
+      out["last_sweden"] = bool(c["sweden"])
+      out["last_ago_s"] = _ago(c.get("t"))
     return out
   lat, lon = float(pos["latitude"]), float(pos["longitude"])
   out.update(lat=round(lat, 5), lon=round(lon, 5), speed_kmh=round(float(pos.get("speed") or 0) * 3.6),
