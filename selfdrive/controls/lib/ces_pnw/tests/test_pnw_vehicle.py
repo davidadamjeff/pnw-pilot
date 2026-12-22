@@ -692,3 +692,30 @@ def test_citychase_town_gap_band_uses_t_follow():
   assert _tesla().chase_accel_cap(FakeLead(d_rel=30.0, v_lead_k=13.9, a_lead_k=0.0), v, 1.0) is None  # 2.2 s: free
   out = _tesla().chase_accel_cap(FakeLead(d_rel=18.0, v_lead_k=13.9, a_lead_k=0.0), v, 1.0)   # 1.3 s: close cap
   assert out == pv._CHASE_CLOSE_ACCEL
+
+
+# --- queuesoft-se ---------------------------------------------------------------------------------------------------
+class _QL:
+  def __init__(self, d, vl, al):
+    self.status, self.dRel, self.vLeadK, self.aLeadK = True, d, vl, al
+
+
+def _qs(v, d, vl, al):
+  return PnwVehicle(FakeCP("TESLA_MODEL_S_HW3", "tesla", op_long=True)).queue_soft_floor(_QL(d, vl, al), v)
+
+
+def test_queuesoft_bookmarks_softer_than_logged():
+  # (v, d, vL, aL, logged MPC accel) from the 2026-12-22 A7 queue bookmarks
+  for v, d, vl, al, logged in ((14.7, 20.9, 12.8, -1.4, -2.00), (11.7, 14.4, 8.9, -2.0, -2.50), (9.4, 19.0, 5.0, -2.7, -3.01)):
+    f = _qs(v, d, vl, al)
+    print(v, d, vl, al, f)
+    assert f is not None and f > logged + 0.1
+
+
+def test_queuesoft_keeps_a_gap_and_steps_aside_when_tight():
+  v = PnwVehicle(FakeCP("TESLA_MODEL_S_HW3", "tesla", op_long=True))
+  f = v.queue_soft_floor(_QL(19.0, 5.0, -2.7), 9.4)
+  assert f > -2.5 and v._queue_min_gap(9.4, 19.0, 5.0, -2.7, -(f + 0.15)) >= 0.0     # the floor's own decel keeps >= 3.5 m
+  assert _qs(10.0, 6.0, 2.0, -3.0) is None                            # too tight for 3 m/s^2: MPC unlimited
+  assert _qs(25.0, 30.0, 20.0, -2.0) is None                          # highway speed: not this rule
+  assert _qs(10.0, 30.0, 12.0, 0.5) > -0.3                            # lead faster: nothing to brake for

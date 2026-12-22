@@ -339,6 +339,10 @@ class LongitudinalPlanner:
                                                 v_ego, getattr(self, "_t_follow_used", 1.45))
       if soft_floor is not None:
         output_a_target_mpc = max(output_a_target_mpc, soft_floor)
+      # queuesoft-se: in a queue, use the gap as a buffer instead of braking as hard as the lead.
+      qs_floor = self.veh.queue_soft_floor(lead_plan, v_ego)
+      if qs_floor is not None:
+        output_a_target_mpc = max(output_a_target_mpc, qs_floor)
       # matchfloor-se: a bit too close behind a steady lead -> brake only to its speed, then roll.
       mf_floor = self.veh.match_speed_floor(lead_plan, v_ego)
       if mf_floor is not None:

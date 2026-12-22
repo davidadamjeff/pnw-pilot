@@ -111,6 +111,16 @@ _SOFT_K = 1.5
 _SOFT_MARGIN = 0.5                   # m/s^2
 _SOFT_MIN_ROOM = 10.0                # m, below this the floor is off (MPC brakes freely)
 _SOFT_LEAD_HARD_BRAKE = -2.5         # m/s^2 filtered aLeadK: lead braking this hard -> floor off
+# queuesoft-se (driver 2026-12-22, A7 queue 14:18 / 14:20): when the car ahead brakes in a queue, use the gap as a
+# buffer instead of braking as hard as it does to keep the full following distance. The MPC still aims for its
+# normal gap; this only limits how hard it may brake for the lead to what keeps QS_GAP_MIN + QS_GAP_T * v to it,
+# assuming the lead keeps braking as now until it stops.
+_QS_V_MAX = 70.0 / 3.6               # m/s, queue / city speeds only
+_QS_GAP_MIN = 3.5                    # m, closest we accept to a stopped lead
+_QS_GAP_T = 0.3                      # s, + this much time gap while moving
+_QS_K = 1.0
+_QS_MARGIN = 0.15                    # m/s^2
+_QS_A_MAX = 3.0                      # m/s^2: needs more than this -> no floor (MPC brakes freely)
 
 # lcroll-se: during a lane change and _LCM_HOLD_S after, roll in behind a car in the new lane instead
 # of braking to rebuild the gap (Tesla Autopilot does this; 2026-12-21 it held -0.2 m/s^2 with a
@@ -1147,6 +1157,47 @@ class PnwVehicle:
       return None
     a_needed = closing * closing / (2.0 * room)
     return -(_SOFT_K * a_needed + _SOFT_MARGIN)
+
+  @staticmethod
+  def _queue_min_gap(v: float, d: float, vl: float, al: float, a: float) -> float:
+    """queuesoft-se: smallest (gap - required gap) over the next 8 s if we brake at a constant a (> 0) and the lead
+    keeps its accel al (<= 0) until it stops."""
+    worst, t, xe, ve, xl, vlt = float('inf'), 0.0, 0.0, v, d, vl
+    while t < 8.0:
+      worst = min(worst, (xl - xe) - (_QS_GAP_MIN + _QS_GAP_T * ve))
+      if ve <= 0.0 and vlt <= 0.0:
+        break
+      dt = 0.1
+      ve2, vl2 = max(ve - a * dt, 0.0), max(vlt + al * dt, 0.0)
+      xe += 0.5 * (ve + ve2) * dt
+      xl += 0.5 * (vlt + vl2) * dt
+      ve, vlt, t = ve2, vl2, t + dt
+    return worst
+
+  def queue_soft_floor(self, lead, v_ego: float) -> float | None:
+    """queuesoft-se: lowest accel (m/s^2, negative) for lead-induced MPC braking at queue speeds, or None."""
+    try:
+      if lead is None or not bool(lead.status):
+        return None
+      v, d, vl, al = float(v_ego), float(lead.dRel), float(lead.vLeadK), float(lead.aLeadK)
+    except (AttributeError, TypeError, ValueError):
+      return None
+    if not all(math.isfinite(x) for x in (v, d, vl, al)) or not (1.0 < v < _QS_V_MAX):
+      return None
+    al = min(al, 0.0)
+    if self._queue_min_gap(v, d, vl, al, _QS_A_MAX) < 0.0:
+      return None                                      # tight even at the limit: the MPC's job
+    lo, hi = 0.0, _QS_A_MAX
+    if self._queue_min_gap(v, d, vl, al, 0.05) >= 0.0:
+      hi = 0.05
+    else:
+      for _ in range(14):
+        mid = 0.5 * (lo + hi)
+        if self._queue_min_gap(v, d, vl, al, mid) >= 0.0:
+          hi = mid
+        else:
+          lo = mid
+    return -(_QS_K * hi + _QS_MARGIN)
 
   def lane_change_roll_floor(self, lead, v_ego: float) -> float | None:
     """lcroll-se: braking floor (m/s^2, negative) inside the lane-change window, or None.
