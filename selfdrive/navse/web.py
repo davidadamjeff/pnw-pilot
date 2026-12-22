@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.navse import hostname, mapbox, store
+from openpilot.selfdrive.navse import hostname, mapbox, store, settings_web
 from openpilot.selfdrive.navse.route import Route
 
 PORT = 8088
@@ -127,6 +127,10 @@ class Handler(BaseHTTPRequestHandler):
                               "places": store.places(), "has_key": bool(store.mapbox_key()),
                               "enabled": Params().get_bool("NavigationSE"),
                               "hostname": hostname.current(), "hostname_custom": hostname.saved() is not None})
+    if url.path == "/settings":
+      return self._send(200, SETTINGS_PAGE, "text/html", cookie=set_cookie)
+    if url.path == "/api/settings":
+      return self._send(200, {"groups": settings_web.list_settings(Params())})
     if url.path == "/api/search":
       q = urllib.parse.parse_qs(url.query).get("q", [""])[0].strip()
       if len(q) < 2:
@@ -167,6 +171,10 @@ class Handler(BaseHTTPRequestHandler):
         name = hostname.reset() if b.get("reset") else hostname.set_name(b.get("name"))
         cloudlog.event("navse_hostname", name=name, reset=bool(b.get("reset")))
         return self._send(200, {"hostname": name, "url": f"http://{name}.local/{store.web_token()}"})
+      if path == "/api/settings":
+        settings_web.set_setting(Params(), str(b.get("key", "")), b.get("value"))
+        cloudlog.event("websettings_set", key=b.get("key"), value=b.get("value"))
+        return self._send(200, {"groups": settings_web.list_settings(Params())})
       if path == "/api/fav/delete":
         return self._send(200, {"places": store.delete_favorite(int(b.get("index", -1)))})
     except mapbox.MapboxError as e:
@@ -210,7 +218,7 @@ button.done{background:#1f5f35;color:#fff}
  font-size:17px;font-weight:600;background:var(--acc);color:#000;box-shadow:0 6px 24px #000a;transform:translateY(160%);
  transition:transform .25s ease-out;z-index:9}#toast.show{transform:none}#toast.bad{background:var(--bad)}#toast.info{background:#3a4a5a;color:#fff}
 </style></head><body>
-<h1>🧭 Navigering</h1>
+<div class="row"><h1>🧭 Navigering</h1><a href="/settings" style="color:var(--acc);font-size:17px;text-decoration:none">⚙️ Inställningar</a></div>
 <div id="status" class="card">…</div>
 <input id="q" placeholder="Sök adress eller plats" autocomplete="off" enterkeyhint="search">
 <div id="results"></div><div id="choice"></div>
@@ -305,6 +313,55 @@ async function resetHost(btn){if(!confirm("Återställa till standardnamnet (com
  try{const j=await api("/api/hostname",{reset:true});done(true,"Återställt");hnEdited=false;toast("Namn: "+j.hostname+".local","info");
   setTimeout(()=>{location.href=j.url},3500)}catch(e){done(false);toast(e.message,"bad")}}
 refresh();setInterval(refresh,3000);
+</script></body></html>"""
+
+
+SETTINGS_PAGE = r"""<!doctype html><html lang="sv"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#111">
+<title>comma inställningar</title><style>
+:root{--bg:#111;--card:#1d1f22;--fg:#eee;--dim:#9aa;--acc:#3ba55d;--bad:#e05050}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px -apple-system,system-ui,sans-serif;padding:12px 14px 60px}
+a{color:var(--acc);text-decoration:none}h1{font-size:20px;margin:4px 0 12px}
+details{background:var(--card);border-radius:12px;margin:10px 0;overflow:hidden}
+summary{padding:14px;font-size:17px;font-weight:600;cursor:pointer;list-style:none;display:flex;justify-content:space-between}
+summary::after{content:"›";transition:transform .2s;color:var(--dim)}details[open] summary::after{transform:rotate(90deg)}
+.it{padding:12px 14px;border-top:1px solid #2a2a2a}.row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.t{font-size:16px}.d{color:var(--dim);font-size:13px;margin-top:4px;display:none}.it.open .d{display:block}
+.sw{position:relative;width:52px;height:30px;flex:none}.sw input{display:none}
+.sw span{position:absolute;inset:0;background:#3a3d42;border-radius:15px;transition:background .2s}
+.sw span::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;background:#fff;border-radius:50%;transition:transform .2s}
+.sw input:checked+span{background:var(--acc)}.sw input:checked+span::after{transform:translateX(22px)}
+.seg{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}.seg button{flex:1;min-width:44px;padding:9px 4px;border:0;border-radius:8px;
+ background:#2c3035;color:var(--fg);font-size:14px}.seg button.on{background:var(--acc);color:#000;font-weight:600}
+.cnt{color:var(--dim);font-weight:400;font-size:14px;margin-left:auto;margin-right:10px}
+#toast{position:fixed;left:12px;right:12px;bottom:16px;padding:12px;border-radius:10px;background:var(--acc);color:#000;font-weight:600;
+ transform:translateY(160%);transition:transform .25s}#toast.show{transform:none}#toast.bad{background:var(--bad)}
+</style></head><body>
+<div class="row"><h1>⚙️ Inställningar</h1><a href="/">🧭 Navigering</a></div>
+<div class="d" style="display:block;margin:-6px 0 8px">Samma som Settings → Toggles på comman. Tryck på en rad för förklaring.
+ En del ändringar gäller först efter omstart.</div>
+<div id="g">Laddar…</div><div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s);const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const open=new Set(JSON.parse(localStorage.getItem("wsopen")||"[]"));let tt;
+function toast(m,b){const t=$("#toast");t.textContent=m;t.className=b?"bad":"";requestAnimationFrame(()=>t.classList.add("show"));
+ clearTimeout(tt);tt=setTimeout(()=>t.classList.remove("show"),1800)}
+function draw(groups){$("#g").innerHTML=groups.map((g,gi)=>{const on=g.items.filter(i=>i.type==="bool"&&i.value).length,nb=g.items.filter(i=>i.type==="bool").length;
+ return `<details data-n="${esc(g.name)}" ${open.has(g.name)?"open":""}><summary>${esc(g.name)}<span class="cnt">${nb?on+"/"+nb+" på":""}</span></summary>`+
+ g.items.map(i=>`<div class="it" onclick="if(!event.target.closest('label,button'))this.classList.toggle('open')">`+(i.type==="bool"?
+  `<div class="row"><div class="t">${esc(i.title)}</div><label class="sw"><input type="checkbox" ${i.value?"checked":""} onchange="set('${i.key}',this.checked,this)"><span></span></label></div>`:
+  `<div class="t">${esc(i.title)}</div><div class="seg">${i.options.map((o,k)=>`<button class="${k===i.value?"on":""}" onclick="set('${i.key}',${k},this)">${esc(o)}</button>`).join("")}</div>`)+
+  (i.desc?`<div class="d">${esc(i.desc)}</div>`:"")+`</div>`).join("")+`</details>`}).join("");
+ document.querySelectorAll("details").forEach(d=>d.addEventListener("toggle",()=>{d.open?open.add(d.dataset.n):open.delete(d.dataset.n);
+  localStorage.setItem("wsopen",JSON.stringify([...open]))}))}
+async function load(){try{const r=await fetch("/api/settings");if(!r.ok)throw new Error(r.status);draw((await r.json()).groups)}
+ catch(e){$("#g").innerHTML='<div style="color:var(--bad)">Ingen kontakt med comma: '+esc(e.message)+'</div>'}}
+async function set(key,value,el){try{const r=await fetch("/api/settings",{method:"POST",headers:{"Content-Type":"application/json"},
+ body:JSON.stringify({key,value})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);draw(j.groups);toast("✓ Sparat")}
+ catch(e){toast("Kunde inte spara: "+e.message,true);load()}}
+load();
 </script></body></html>"""
 
 
