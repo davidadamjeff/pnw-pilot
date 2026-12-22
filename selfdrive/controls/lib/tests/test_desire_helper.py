@@ -322,3 +322,39 @@ def test_unparseable_ts(monkeypatch):
   cs = _CS(V35, left_blinker=True)
   state = _run(d, cs, 3.0)
   assert state == LaneChangeState.preLaneChange
+
+
+# chainlc-se: no automatic second lane change while the blinker is still on after the first ------
+def _finish(d, cs):
+  _run(d, cs, 0.5, lane_change_prob=1.0)          # model confirms the change
+  for _ in range(200):                            # model done -> finishing -> fade lanelines back in
+    d.update(cs, True, 0.0)
+    if d.lane_change_state == LaneChangeState.preLaneChange:
+      return
+  raise AssertionError(d.lane_change_state)
+
+
+def test_no_auto_chain_with_blinker_still_on(monkeypatch):
+  d = _dh(monkeypatch, highway_class="motorway")
+  cs = _CS(V50, right_blinker=True)
+  assert _run(d, cs, AUTO_LANE_CHANGE_DELAY + 0.2) == LaneChangeState.laneChangeStarting
+  _finish(d, cs)
+  assert _run(d, cs, 5.0) == LaneChangeState.preLaneChange
+
+
+def test_nudge_still_chains(monkeypatch):
+  d = _dh(monkeypatch, highway_class="motorway")
+  cs = _CS(V50, right_blinker=True)
+  _run(d, cs, AUTO_LANE_CHANGE_DELAY + 0.2)
+  _finish(d, cs)
+  nudge = _CS(V50, right_blinker=True, steering_pressed=True, steering_torque=-1.0)
+  assert _run(d, nudge, 0.1) == LaneChangeState.laneChangeStarting
+
+
+def test_fresh_blinker_press_rearms_auto(monkeypatch):
+  d = _dh(monkeypatch, highway_class="motorway")
+  cs = _CS(V50, right_blinker=True)
+  _run(d, cs, AUTO_LANE_CHANGE_DELAY + 0.2)
+  _finish(d, cs)
+  _run(d, _CS(V50), 0.3)
+  assert _run(d, cs, AUTO_LANE_CHANGE_DELAY + 0.2) == LaneChangeState.laneChangeStarting

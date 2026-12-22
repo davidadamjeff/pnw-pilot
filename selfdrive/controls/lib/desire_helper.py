@@ -109,6 +109,10 @@ class DesireHelper:
     # toggles-invert2pnw: NudgeForLaneChange is opt-out (ON == nudge required); nudgeless by default.
     self.nudgeless_lane_change = self.nudgeless_supported and not self.params.get_bool("NudgeForLaneChange")
     self.auto_lane_change_timer = 0.0
+    # chainlc-se (2026-12-22, 13:42 on the autobahn): after a finished lane change with the blinker still on, the
+    # nudgeless timer was still past its delay, so a SECOND lane change started at once (driver fought it and
+    # disengaged). The auto path now needs a fresh blinker press after each change; a wheel nudge still chains.
+    self.auto_lc_rearm = False
     self._param_read_counter = 0
     self.against_ticks = 0  # lcabort2pnw: consecutive laneChangeStarting ticks with torque against the change
     self._nav_st = {}             # navse: last NavStateSE
@@ -269,6 +273,7 @@ class DesireHelper:
         self.lane_change_state = LaneChangeState.preLaneChange
         self.lane_change_ll_prob = 1.0
         self.auto_lane_change_timer = 0.0  # auto2xnor: reset nudgeless timer on entry
+        self.auto_lc_rearm = False         # chainlc-se: a fresh blinker press re-arms the auto path
         # Initialize lane change direction to prevent UI alert flicker
         self.lane_change_direction = self.get_lane_change_direction(carstate)
 
@@ -302,7 +307,8 @@ class DesireHelper:
         # nudge-only behavior a driver would expect making an ordinary city turn. `and on_highway` here
         # is redundant with the accumulation gate above (the timer can't exceed the delay without it) but
         # kept as defense-in-depth against a future refactor of the accumulation block.
-        auto_lane_change = self.nudgeless_lane_change and self.auto_lane_change_timer > AUTO_LANE_CHANGE_DELAY and on_highway
+        auto_lane_change = (self.nudgeless_lane_change and self.auto_lane_change_timer > AUTO_LANE_CHANGE_DELAY and on_highway
+                            and not self.auto_lc_rearm)   # chainlc-se
 
         if not one_blinker or below_lane_change_speed:
           self.lane_change_state = LaneChangeState.off
@@ -339,6 +345,8 @@ class DesireHelper:
           self.lane_change_direction = LaneChangeDirection.none
           if one_blinker:
             self.lane_change_state = LaneChangeState.preLaneChange
+            self.auto_lane_change_timer = 0.0   # chainlc-se
+            self.auto_lc_rearm = True
           else:
             self.lane_change_state = LaneChangeState.off
 
