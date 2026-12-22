@@ -51,6 +51,24 @@ EV_FILE = os.path.join(_DATA, "chargers", "ev_dc_fast.geojson")        # DC-fast
 REST_DIR = os.path.join(_DATA, "rest_areas")
 # The police proxy key is a runtime secret -> stays in persistent /data, NOT the repo.
 PROXY_CFG = "/data/pnw/location/police_proxy.json"
+POLL_STATUS_FILE = "/data/pnw/location/police_status.json"   # status-se
+
+
+def load_json_safe(path):
+  try:
+    with open(path) as f:
+      d = json.load(f)
+    return d if isinstance(d, dict) else {}
+  except (OSError, ValueError):
+    return {}
+
+
+def _write_json_atomic(path, data):
+  os.makedirs(os.path.dirname(path), exist_ok=True)
+  tmp = path + ".tmp"
+  with open(tmp, "w") as f:
+    json.dump(data, f)
+  os.replace(tmp, path)
 
 # Slow Level-2 chargers (3 MB) are DELIBERATELY NOT in the deploy branch (they bloated every deploy). The
 # file lives alone on the `l2-charger-data` branch and is DOWNLOADED ON DEMAND the first time the user
@@ -472,6 +490,19 @@ class PoliceUpdater(threading.Thread):
     The gate used to switch polling off with no log line at all, so a week of gate-off minutes could only
     be reconstructed from the proxy's Lambda logs and the qlogs."""
     key = (state, reason)
+    try:   # status-se: the phone status page shows the current poll state and the last poll
+      st = {"state": state, "reason": reason, "t": _now_epoch()}
+      if state == "budget-poll":
+        st["last_poll"] = {"t": _now_epoch(), "result": reason, **{k: v for k, v in kw.items() if isinstance(v, (int, float, str))}}
+      else:
+        old = load_json_safe(POLL_STATUS_FILE)
+        if old.get("last_poll"):
+          st["last_poll"] = old["last_poll"]
+      if key != getattr(self, "_status_written", None) or state == "budget-poll":   # only on a change
+        _write_json_atomic(POLL_STATUS_FILE, st)
+        self._status_written = key
+    except Exception:
+      pass
     if key != self._poll_state_logged:
       cloudlog.event("location_services_police_poll_state", state=state, reason=reason,
                      prev_state=self._poll_state_logged[0], prev_reason=self._poll_state_logged[1], **kw)
@@ -730,7 +761,7 @@ class PoliceUpdater(threading.Thread):
               self._alerts, self._state, self._err = alerts, "ok", ""
             cloudlog.info("location_services: own-key poll ok (%d police, %d other, %d/%d used this month)",
                           len(alerts), len(allw) - len(alerts), used, int(bs["monthly_cap"]))
-            self._log_poll_state("budget-poll", "ok", used=used)
+            self._log_poll_state("budget-poll", "ok", used=used, police=len(alerts), other=len(allw) - len(alerts))
           except Exception as e:                               # no retry: retrying burns quota
             self._hold(f"own key: {type(e).__name__}", retain_s=bs["interval_s"] + 900)
             cloudlog.warning("location_services: police own-key poll failed (%s), %d/%d used", type(e).__name__,

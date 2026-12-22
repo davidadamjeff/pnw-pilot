@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.navse import hostname, mapbox, store, settings_web
+from openpilot.selfdrive.navse import hostname, mapbox, store, settings_web, status_web
 from openpilot.selfdrive.navse.route import Route
 
 PORT = 8088
@@ -127,6 +127,10 @@ class Handler(BaseHTTPRequestHandler):
                               "places": store.places(), "has_key": bool(store.mapbox_key()),
                               "enabled": Params().get_bool("NavigationSE"),
                               "hostname": hostname.current(), "hostname_custom": hostname.saved() is not None})
+    if url.path == "/status":
+      return self._send(200, STATUS_PAGE, "text/html", cookie=set_cookie)
+    if url.path == "/api/status":
+      return self._send(200, status_web.collect())
     if url.path == "/settings":
       return self._send(200, SETTINGS_PAGE, "text/html", cookie=set_cookie)
     if url.path == "/api/settings":
@@ -218,7 +222,7 @@ button.done{background:#1f5f35;color:#fff}
  font-size:17px;font-weight:600;background:var(--acc);color:#000;box-shadow:0 6px 24px #000a;transform:translateY(160%);
  transition:transform .25s ease-out;z-index:9}#toast.show{transform:none}#toast.bad{background:var(--bad)}#toast.info{background:#3a4a5a;color:#fff}
 </style></head><body>
-<div class="row"><h1>🧭 Navigering</h1><a href="/settings" style="color:var(--acc);font-size:17px;text-decoration:none">⚙️ Inställningar</a></div>
+<div class="row"><h1>🧭 Navigering</h1><span><a href="/status" style="color:var(--acc);font-size:17px;text-decoration:none;margin-right:14px">📊 Status</a><a href="/settings" style="color:var(--acc);font-size:17px;text-decoration:none">⚙️ Inställningar</a></span></div>
 <div id="status" class="card">…</div>
 <input id="q" placeholder="Sök adress eller plats" autocomplete="off" enterkeyhint="search">
 <div id="results"></div><div id="choice"></div>
@@ -340,7 +344,7 @@ summary::after{content:"›";transition:transform .2s;color:var(--dim)}details[o
 #toast{position:fixed;left:12px;right:12px;bottom:16px;padding:12px;border-radius:10px;background:var(--acc);color:#000;font-weight:600;
  transform:translateY(160%);transition:transform .25s}#toast.show{transform:none}#toast.bad{background:var(--bad)}
 </style></head><body>
-<div class="row"><h1>⚙️ Inställningar</h1><a href="/">🧭 Navigering</a></div>
+<div class="row"><h1>⚙️ Inställningar</h1><span><a href="/status" style="margin-right:14px">📊 Status</a><a href="/">🧭 Navigering</a></span></div>
 <div class="d" style="display:block;margin:-6px 0 8px">Samma som Settings → Toggles på comman. Tryck på en rad för förklaring
  (PÅ = grön). Under varje flerval står vad det valda alternativet gör.
  En del ändringar gäller först efter omstart.</div>
@@ -365,6 +369,56 @@ async function set(key,value,el){try{const r=await fetch("/api/settings",{method
  body:JSON.stringify({key,value})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);draw(j.groups);toast("✓ Sparat")}
  catch(e){toast("Kunde inte spara: "+e.message,true);load()}}
 load();
+</script></body></html>"""
+
+
+STATUS_PAGE = r"""<!doctype html><html lang="sv"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#111">
+<title>comma status</title><style>
+:root{--bg:#111;--card:#1d1f22;--fg:#eee;--dim:#9aa;--acc:#3ba55d;--warn:#e0a030;--bad:#e05050}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px -apple-system,system-ui,sans-serif;padding:12px 14px 40px}
+a{color:var(--acc);text-decoration:none}h1{font-size:20px;margin:4px 0 12px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.card{background:var(--card);border-radius:12px;padding:12px 14px;margin:10px 0}
+.card h2{font-size:13px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;margin:0 0 8px}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-top:1px solid #2a2a2a}.kv:first-of-type{border-top:0}
+.k{color:var(--dim)}.v{text-align:right}.ok{color:var(--acc)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.sub{color:var(--dim);font-size:13px}
+</style></head><body>
+<div class="row"><h1>📊 Status</h1><span><a href="/settings" style="margin-right:14px">⚙️ Inställningar</a><a href="/">🧭 Nav</a></span></div>
+<div id="g">Laddar…</div><div class="sub" id="ts"></div>
+<script>
+const $=s=>document.querySelector(s);const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ago=s=>s==null?"–":s<90?s+" s sedan":s<5400?Math.round(s/60)+" min sedan":(s/3600).toFixed(1)+" h sedan";
+const kv=(k,v,c)=>v==null||v===""?"":`<div class="kv"><span class="k">${esc(k)}</span><span class="v ${c||""}">${v}</span></div>`;
+const card=(t,b)=>b.trim()?`<div class="card"><h2>${t}</h2>${b}</div>`:"";
+const WZ=s=>String(s||"").replace("own key: next in","nästa om").replace("own key: waiting (30 min / 10 min ≥80)","väntar på lång körning (30 min, eller 10 min över 80)")
+ .replace("own key: parked","parkerad").replace("own key: stopped (window kept 60 min)","stopp, fortsätter om du kör inom 60 min")
+ .replace("own key: month quota used","månadskvoten är slut");
+const ROAD={motorway:"motorväg",trunk:"motortrafikled",primary:"huvudväg",secondary:"landsväg",tertiary:"mindre väg",residential:"bostadsgata"};
+function draw(j){const p=j.position||{},w=j.waze||{},m=j.map||{},u=j.upload||{},s=j.software||{},d=j.device||{},a=j.ahead||{};let h="";
+ h+=card("Plats",p.has_fix?kv("Land",p.sweden?"🇸🇪 Sverige":"Utomlands",p.sweden?"ok":"warn")+kv("Kartregion",esc(p.region))+
+  kv("Fart",p.speed_kmh+" km/h")+kv("Position",`<a href="https://maps.apple.com/?q=${p.lat},${p.lon}">${p.lat}, ${p.lon}</a>`):kv("GPS","ingen position än","warn"));
+ h+=card("Waze",kv("Uppslag denna månad",w.used==null?"?":`${w.used} / ${w.cap}`,w.used>=w.cap?"bad":"")+kv("Senaste hämtning",w.last_poll_ago_s==null?"ingen":ago(w.last_poll_ago_s)+
+  (w.last_poll&&w.last_poll.police!=null?` · ${w.last_poll.police} polis, ${w.last_poll.other} övrigt`:"")+(w.last_poll&&w.last_poll.result&&w.last_poll.result!=="ok"?` · ${esc(w.last_poll.result)}`:""))+kv("Läge",esc(WZ(w.state))));
+ const ah=Object.entries(a).map(([k,v])=>kv({police:"Polis",waze:"Waze",camera:"Fartkamera",ev:"Laddare",rest:"Rastplats"}[k]||k,
+  esc([v.label||v.type||v.name||"",v.dist_m!=null?(v.dist_m>=1000?(v.dist_m/1000).toFixed(1)+" km":v.dist_m+" m"):"",v.road||""].filter(Boolean).join(" · ")||v.state))).join("");
+ h+=card("Framåt",ah);
+ h+=card("Karta",kv("Kartdata",esc(m.download),m.download==="OK"?"ok":"warn")+kv("Väg",m.road?esc(ROAD[m.road]||m.road)+(m.oneway==="1"?" (enkelriktad)":m.oneway==="0"?" (dubbelriktad)":""):null)+
+  kv("Filer",m.lanes&&m.lanes!=="0"?esc(m.lanes):null)+kv("Hastighetsgräns",m.limit_kmh?m.limit_kmh+" km/h":null)+
+  (m.vtsc?kv("Kurvinbromsning",esc(m.vtsc.state||m.vtsc.st||JSON.stringify(m.vtsc).slice(0,60))):""));
+ const us=d.ultrasonic||{};const usv=["lf","lr","rf","rr"].filter(k=>us[k]!=null&&us[k]<4.9).map(k=>`${{lf:"V fram",lr:"V bak",rf:"H fram",rr:"H bak"}[k]} ${us[k].toFixed(2)} m`).join(", ");
+ h+=card("Bil och comma",kv("Läge",d.onroad?"kör":"parkerad")+kv("Navigering",esc(j.nav))+kv("Ultraljud",usv||(d.ultrasonic?"inget nära":null))+
+  kv("Räddningsgata",d.rettungsgasse&&d.rettungsgasse!=="idle"?esc(d.rettungsgasse):null)+kv("Temperatur",d.temp_c!=null?d.temp_c+" °C":null,d.temp_c>75?"warn":"")+
+  kv("Ledigt minne",d.disk_free_gb!=null?d.disk_free_gb+" GB":null)+kv("Igång sedan",d.uptime_min!=null?(d.uptime_min>=90?(d.uptime_min/60).toFixed(1)+" h":d.uptime_min+" min"):null));
+ h+=card("Uppladdning till Home Assistant",kv("Läge",esc(u.state),/error|unreach|paused/.test(u.state||"")?"warn":"ok")+kv("Väntar",u.pending_files)+
+  kv("Skickat sedan start",u.uploaded_session)+kv("Nät",esc(u.network))+kv("Fel",u.error?esc(u.error):null,"bad"));
+ h+=card("Mjukvara",kv("Version",esc(s.current))+kv("Uppdatering",s.update_ready==1||s.update_ready===true?"✓ klar, installeras vid omstart: "+esc(s.new):esc(s.updater),s.update_ready?"ok":""));
+ $("#g").innerHTML=h;$("#ts").textContent="Uppdaterad "+new Date(j.t*1000).toLocaleTimeString("sv")}
+async function load(){try{const r=await fetch("/api/status");if(!r.ok)throw new Error(r.status);draw(await r.json())}
+ catch(e){$("#ts").innerHTML='<span class="bad">Ingen kontakt med comma: '+esc(e.message)+'</span>'}}
+load();setInterval(load,5000);
 </script></body></html>"""
 
 
