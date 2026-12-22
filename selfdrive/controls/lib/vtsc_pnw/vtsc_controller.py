@@ -603,6 +603,8 @@ class VTSCController:
                            self.tune['A_LAT_TARGET'], self._cur_bearing)
       # isfinite, not `== inf`: NaN != inf, so a NaN would have sailed into the JSON-serialised
       # /dev/shm dict and Python's json emits a bare NaN, which strict consumers reject.
+      if LAT_PROFILE_ON and math.isfinite(mapk_v) and self._tele_mapk > C.MIN_CURVATURE:   # latprofile-se: the
+        mapk_v = v_safe_profile(self._tele_mapk, self.tune['A_LAT_TARGET'] / LAT_PROFILE_REF)   # on-screen map line
       self._tele_mapk_v = float(mapk_v) if math.isfinite(mapk_v) else 0.0
 
     k_apex, d_apex, v_curve = model_curve_state(model, v_cruise, self.tune['A_LAT_TARGET'])
