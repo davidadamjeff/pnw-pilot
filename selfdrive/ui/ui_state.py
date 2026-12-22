@@ -14,6 +14,7 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.hardware import HARDWARE, PC
 
 BACKLIGHT_OFFROAD = 65 if HARDWARE.get_device_type() == "mici" else 50
+NIGHT_DIM_MIN = 8   # nightdim-se: % backlight floor in the dark with night mode on (default floor 30)
 
 
 class UIStatus(Enum):
@@ -76,6 +77,7 @@ class UIState:
     self.show_road_name: bool = self.params.get_bool("ShowRoadName")      # mapd2xnor
     self.is_release = self.params.get_bool("IsReleaseBranch")
     self.always_on_dm: bool = self.params.get_bool("AlwaysOnDM")
+    self.night_dim: bool = False             # nightdim-se: NightDimSE, re-read at ~2 Hz with the other toggles
     self.started: bool = False
     self.screen_dark: bool = False          # darkscreen-se: the onroad moon button blanks the screen until a tap
     self.screen_dark_since: float = 0.0
@@ -168,6 +170,10 @@ class UIState:
       self._record_audio_param = self.params.get_bool("RecordAudio")
       self.is_metric = self.params.get_bool("IsMetric")
       self.always_on_dm = self.params.get_bool("AlwaysOnDM")
+      try:
+        self.night_dim = self.params.get_bool("NightDimSE")   # nightdim-se
+      except Exception:
+        self.night_dim = False
     self.recording_audio = self._record_audio_param and self.started
 
   def _update_status(self) -> None:
@@ -296,7 +302,10 @@ class Device:
       else:
         clipped_brightness = ((clipped_brightness + 16.0) / 116.0) ** 3.0
 
-      clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [30, 100]))
+      # nightdim-se (driver 2026-12-22): night mode (quick-bar button) lowers the floor in the dark from 30 % to
+      # NIGHT_DIM_MIN; full daylight still reaches 100 %.
+      lo = NIGHT_DIM_MIN if ui_state.night_dim else 30
+      clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [lo, 100]))
 
     brightness = round(self._brightness_filter.update(clipped_brightness))
     if not self._awake or ui_state.screen_dark:   # darkscreen-se

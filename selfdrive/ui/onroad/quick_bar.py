@@ -34,7 +34,7 @@ ON = rl.Color(240, 240, 240, 245)
 OFF = rl.Color(170, 170, 170, 200)
 CAM_ON = rl.Color(230, 70, 60, 245)
 NOTE_BG = rl.Color(20, 20, 20, 230)
-KEYS = ("dark", "dashcam", "radar", "side", "map", "vision")
+KEYS = ("dark", "night", "dashcam", "radar", "side", "map", "vision")
 REFRESH_S = 1.0
 AMBER_SR = rl.Color(245, 185, 60, 255)   # sidemark-se
 NOTE_S = 2.5
@@ -66,6 +66,7 @@ class QuickBar(Widget):
         "vision": (not off) and not self._p.get_bool("DisableVtscVision"),
         "radar": self._p.get_bool("TeslaRadarSE"),
         "side": self._p.get_bool("SideRadarSE"),
+        "night": self._p.get_bool("NightDimSE"),
       }
     except Exception:
       pass
@@ -116,6 +117,10 @@ class QuickBar(Widget):
         on = not self._st.get("side", True)
         self._p.put_bool("SideRadarSE", on)
         self._note = ("Sidoradar " + ("på" if on else "av"), time.monotonic())
+      elif key == "night":                             # nightdim-se: no restart needed, ui_state reads it ~2 Hz
+        on = not self._st.get("night", False)
+        self._p.put_bool("NightDimSE", on)
+        self._note = ("Nattläge " + ("på" if on else "av"), time.monotonic())
       elif key == "map":
         on = not self._st["map"]
         self._p.put_bool("VtscMapCurves", on)
@@ -136,6 +141,18 @@ class QuickBar(Widget):
   def _moon(self, c):
     rl.draw_circle_v(c, 22, ON)
     rl.draw_circle_v(rl.Vector2(c.x + 11, c.y - 9), 20, BG)
+
+  def _night(self, c, on):
+    """nightdim-se: a sun; on = small dim sun with short rays, off = full sun."""
+    import math
+    col = ON if on else OFF
+    r = 10 if on else 13
+    rl.draw_circle_v(c, r, col)
+    ray0, ray1 = r + 6, r + (11 if on else 17)
+    for i in range(8):
+      a = i * math.pi / 4
+      rl.draw_line_ex(rl.Vector2(c.x + ray0 * math.cos(a), c.y + ray0 * math.sin(a)),
+                      rl.Vector2(c.x + ray1 * math.cos(a), c.y + ray1 * math.sin(a)), 4, col)
 
   def _camera(self, c, on):
     body = rl.Rectangle(c.x - 24, c.y - 14, 34, 28)
@@ -253,6 +270,8 @@ class QuickBar(Widget):
       rl.draw_circle_v(c, SIZE / 2, BG)
       if key == "dark":
         self._moon(c)
+      elif key == "night":
+        self._night(c, self._st.get("night", False))
       elif key == "dashcam":
         self._camera(c, self._st["dashcam"])
       elif key == "radar":

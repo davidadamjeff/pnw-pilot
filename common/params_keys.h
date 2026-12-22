@@ -291,6 +291,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SoftChimes", {PERSISTENT, BOOL, "1"}},      // softchime-se: soft low engage/disengage chimes
     {"RgPos", {PERSISTENT, INT, "1"}},             // rgpos-se: corridor-side wheels 0 inside / 1 on / 2 over the line
     {"SideRadarSE", {PERSISTENT, BOOL, "1"}},       // sideradar-se: use neighbour-lane radar cars (cut-in, lane change)
+    {"NightDimSE", {PERSISTENT, BOOL, "0"}},        // nightdim-se: quick-bar night mode, dimmer screen in the dark
     {"SideRadar", {CLEAR_ON_MANAGER_START, JSON}},  // sideradar-se: radard -> planner, mem-param
     {"RgOffset", {PERSISTENT, FLOAT, "0.6"}},        // rgasse-se: the driver's corridor distance (m), +/- on the card, kept
     {"RgState", {CLEAR_ON_MANAGER_START, JSON}},     // rgasse-se: controlsd -> UI, mem-param
