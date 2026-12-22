@@ -513,6 +513,18 @@ class PoliceUpdater(threading.Thread):
     'source' pin means the operator chose exactly one path) and only with a key to fall back on."""
     return not str(cfg.get("source") or "").strip().lower() and bool(cfg.get("key"))
 
+  def _cur_bearing(self):
+    """GPS bearing (deg) while moving, else None (roadtrip-se: places the Waze box ahead of the car)."""
+    try:
+      pos = self._mem.get("LastGPSPosition", return_default=True)
+      if isinstance(pos, (bytes, str)):
+        pos = json.loads(pos)
+      if float(pos.get("speed", 0.0)) < 5.0:
+        return None
+      return float(pos["bearing"])
+    except (KeyError, TypeError, ValueError, AttributeError):
+      return None
+
   def _cur_gps(self):
     try:
       pos = self._mem.get("LastGPSPosition", return_default=True)
@@ -567,8 +579,9 @@ class PoliceUpdater(threading.Thread):
     # snapshot()/_line_police()/the UI are untouched. NOTE: direct mode has NO budget / per-device
     # tracking -- that exists only in the AWS proxy; a direct-key user owns their own OpenWebNinja spend.
     bb = float(cfg.get("_bbox_deg") or POLICE_BBOX_DEG)        # policebudget-se: wider box per rare poll
-    q = urllib.parse.urlencode({"bottom_left": f"{lat - bb},{lon - bb}",
-                                "top_right": f"{lat + bb},{lon + bb}",
+    s_, w, n, e = cfg.get("_box") or (lat - bb, lon - bb, lat + bb, lon + bb)   # roadtrip-se: explicit box
+    q = urllib.parse.urlencode({"bottom_left": f"{s_:.5f},{w:.5f}",
+                                "top_right": f"{n:.5f},{e:.5f}",
                                 "alert_types": ",".join(types), "max_jams": 0,
                                 "max_alerts": int(cfg.get("_max_alerts") or 20)})
     req = urllib.request.Request(f"{cfg['url']}?{q}", headers={"x-api-key": cfg["key"]})
@@ -686,7 +699,8 @@ class PoliceUpdater(threading.Thread):
           g.update(now_m, self._cur_speed())
           self._speed_ok = g.active                          # armed() -> police line shows while the window is open
           gps = self._cur_gps()
-          if not g.due(now_m) or gps is None:
+          brg = self._cur_bearing()
+          if gps is None or not g.due(now_m, gps, brg):
             why = g.reason(now_m)
             if g.active and police_budget.quota_left(bs["monthly_cap"]) <= 0:
               why = "own key: month quota used"
@@ -701,9 +715,10 @@ class PoliceUpdater(threading.Thread):
             self._stop.wait(POLICE_GATE_RECHECK_S)
             continue
           used = police_budget.record_use()                    # count BEFORE sending: a failed call still costs
-          g.mark_polled(now_m)
+          box = police_budget.box_for(gps[0], gps[1], brg, bs)  # roadtrip-se: square, ahead of the car
+          g.mark_polled(now_m, box)
           try:
-            allw = self._poll(dict(cfg, _bbox_deg=bs["bbox_deg"], _max_alerts=bs["max_alerts"]), gps[0], gps[1],
+            allw = self._poll(dict(cfg, _box=box, _max_alerts=bs["max_alerts"]), gps[0], gps[1],
                               types=self._types)
             alerts = [a for a in allw if a.get("kind") == "POLICE"]          # wazetypes-se: split by kind
             with self._lock:

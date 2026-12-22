@@ -34,6 +34,30 @@ assert len(p) == 1, p
 # GPS loss for 10 min ends the drive too
 p = run([(90, 700), (None, 650), (90, 300)])
 assert len(p) == 1, p
+# roadtrip-se: a 40-min charging stop keeps the window and the hourly clock: polls at 10 min, 70 min (after
+# the stop), 130 min; a 2 h stop ends the drive (the next one waits 10 min at 80+ again)
+p = run([(110, 3000), (0, 2400), (110, 5000)])
+assert len(p) == 3 and abs(p[1] - 5400) <= 20, p
+p = run([(110, 700), (0, 7300), (110, 500)])
+assert len(p) == 1, p
+# box: square in km, ahead of the car; edge trigger
+bx = pb.box_for(51.0, 9.0, 90.0, s)                       # heading east at 51 N
+assert bx[0] < 51.0 < bx[2] and bx[1] < 9.0 < bx[3]
+assert (bx[3] - 9.0) > 2 * (9.0 - bx[1])                  # most of the box is ahead
+assert abs((bx[3] - bx[1]) * 0.629 - (bx[2] - bx[0])) < 0.05   # square in km (cos 51 = 0.629)
+assert not pb.near_edge(bx, 51.0, 9.0, 90.0, 30.0)
+assert pb.near_edge(bx, 51.0, bx[3] - 0.3, 90.0, 30.0)     # 21 km from the east edge, heading east
+assert not pb.near_edge(bx, 51.0, bx[3] - 0.3, 270.0, 30.0)  # same spot heading back west
+g = pb.DriveGate(s)
+for i in range(70):
+  g.update(i * 10, 110 * KMH)
+assert g.due(690, (51.0, 9.0), 90.0)
+g.mark_polled(690, bx)
+assert not g.due(700, (51.0, bx[3] - 0.3), 90.0)           # min gap 20 min
+for i in range(70, 200):
+  g.update(i * 10, 110 * KMH)
+assert g.due(1990, (51.0, bx[3] - 0.3), 90.0)              # near the edge after 20 min: poll early
+assert not g.due(1990, (51.0, 9.5), 90.0)                  # well inside: wait for the hour
 # quota counter
 d = tempfile.mkdtemp()
 f = os.path.join(d, "u.json")

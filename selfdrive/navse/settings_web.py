@@ -13,7 +13,8 @@ from openpilot.common.basedir import BASEDIR
 TOGGLES_PY = os.path.join(BASEDIR, "selfdrive", "ui", "layouts", "settings", "toggles.py")
 
 # never writable from the phone: the master switch (the screen asks for confirmation) and one-shot actions
-HIDDEN = {"OpenpilotEnabledToggle", "RefreshLocationMap", "NoFordAngleSteering"}
+HIDDEN = {"OpenpilotEnabledToggle", "RefreshLocationMap", "NoFordAngleSteering",
+          "DisableEverDrive", "DisengageOnBrake", "Ces2Core", "CESTurns"}   # last four: nothing on this Tesla
 
 GROUPS = [
   ("Körning", ["Personality", "DisengageOnBrake", "DisengageOnAccelerator", "NudgeForLaneChange", "DisableLaneCentering",

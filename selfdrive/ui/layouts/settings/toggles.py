@@ -262,6 +262,11 @@ DESCRIPTIONS = {
 }
 
 
+# tidy-se (driver 2026-12-22): settings that do nothing on this Tesla are not shown (screen + phone page).
+# Ford F-150 Lightning only (EverDrive charger box, keep steering through the brake) and the CES2 shadow core.
+NOT_FOR_THIS_CAR = {"DisableEverDrive", "DisengageOnBrake", "Ces2Core", "CESTurns"}
+
+
 class GroupHeader(ListItem):
   """websettings-se: a tappable group row (▸ closed / ▾ open); its items are only visible while it is open."""
   def __init__(self, name: str, keys: list):
@@ -668,6 +673,8 @@ class TogglesLayout(Widget):
     # the device. (This exact mismatch happened deploying a branch's params_keys.h that lacked CES keys.)
     _valid_defs = {}
     for _param, _spec in self._toggle_defs.items():
+      if _param in NOT_FOR_THIS_CAR:          # tidy-se: hidden, the param keeps its default
+        continue
       try:
         self._params.get_bool(_param)
         _valid_defs[_param] = _spec
