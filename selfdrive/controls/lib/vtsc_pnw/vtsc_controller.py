@@ -43,6 +43,11 @@ from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle   # curveslo
 # foldlog2pnw: the map-curve fold (_fold_map_curve) logs on the same interval, with its own first-failure/count state.
 # rule2fixes2pnw: so does the apex turn-direction read (apex_turn_direction), again with its own state.
 TWISTY_ERR_LOG_S = 60.0
+# rampskip-se: on a motorway, map curves slower than this (raw mapd target) are exit / junction ramps
+RAMP_SKIP_V = 70.0 / 3.6
+RAMP_SKIP_MIN_EGO = 70.0 / 3.6     # only at motorway speed
+RAMP_CAM_CONFIRM_V = 80.0 / 3.6    # ... unless the camera itself sees a curve this tight
+RAMP_BLINKER_HOLD_S = 15.0         # a blinker this recent = we may be taking the ramp
 
 
 def _fin(x, nd: int, default: float = 0.0) -> float:
@@ -95,6 +100,9 @@ class VTSCController:
     self._map_targets: list = []
     self._cur_bearing = None
     self._speed_limit = 0.0    # m/s posted limit (mapd bridge); the VTSC cap is FLOORED here on a highway
+    self._blinker = False      # rampskip-se: carState blinker within RAMP_BLINKER_HOLD_S, read in _cap
+    self._blinker_t = -1e9
+    self._is_motorway = False  # rampskip-se: mapd MapHighwayClass motorway / motorway_link (fresh)
     self._is_freeway = False   # RoadContext == 'freeway' — only floor-at-limit on highways (driver rule 2026-07-01)
     self._floor_err_t = None   # silentexc3pnw: monotonic time of the last logged MapSpeedLimit/RoadContext read failure
     self._floor_err_n = 0      # silentexc3pnw: failed floor-input reads since that log line
@@ -201,6 +209,12 @@ class VTSCController:
           ctx = self.mem_params.get("RoadContext", return_default=True) if self.mem_params else None
           ctx = ctx.decode() if isinstance(ctx, bytes) else (ctx or "")
           self._is_freeway = (ctx == "freeway")
+          # rampskip-se: RoadContext is 'unknown' on German Autobahns; mapd's OSM class is reliable there
+          hc = self.mem_params.get("MapHighwayClass", return_default=True) if self.mem_params else None
+          hc = hc.decode() if isinstance(hc, bytes) else (hc or "")
+          hts = self.mem_params.get("MapHighwayClassTs", return_default=True) if self.mem_params else None
+          hts = float(hts.decode() if isinstance(hts, bytes) else (hts or 0.0))
+          self._is_motorway = hc in ("motorway", "motorway_link") and time.monotonic() - hts < 10.0
         except Exception as e:
           # silentexc3pnw (Rule 2): was a silent `except Exception:`. Fallback unchanged: no limit and not a freeway, so
           # NO freeway floor at the posted limit -- VTSC may then brake a freeway curve below the limit (the I-90
@@ -311,6 +325,18 @@ class VTSCController:
         self._gps_err_t = now
         self._gps_err_n = 0
 
+  def _ramp_skip_v(self, v_ego, v_curve) -> float:
+    """rampskip-se (driver 2026-12-22, A7 Bispingen 14:13: braked 127 -> 91 km/h on a straight Autobahn for a 44 km/h
+    map 'curve' that was the exit ramp -- mapd predicted the ramp as our next way; the point ended 62 m to the side).
+    On a freeway at speed, a map curve slower than RAMP_SKIP_V is an exit / junction ramp: Autobahn main lines are not
+    built that tight. Such points are skipped unless the blinker is on (we ARE taking the ramp) or the camera itself
+    sees a tight curve (v_curve < RAMP_CAM_CONFIRM_V). Returns the minimum raw map target to accept (0 = all)."""
+    if not (self._is_motorway or self._is_freeway) or v_ego < RAMP_SKIP_MIN_EGO or self._blinker:
+      return 0.0
+    if 0.0 < v_curve < RAMP_CAM_CONFIRM_V:
+      return 0.0
+    return RAMP_SKIP_V
+
   def _fold_map_curve(self, k_apex, d_apex, v_curve, v_cruise_set, v_ego, horizon_m):
     """ces-i90-2pnw (MTSC) + sharpcurve2pnw: fold the upcoming MAP curve into the curve picture, using
     whichever of vision / map is MORE BINDING (needs the lower speed NOW via the decel envelope). Now
@@ -335,7 +361,8 @@ class VTSCController:
         self._map_targets, self._cur_lat, self._cur_lon, v_ego, horizon_m, self.tune['A_DECEL'],
         C.APEX_FINISH_S, C.SHARP_CURVE_V, self.tune.get('MAP_SCALE', C.MAP_SPEED_SCALE), v_cruise_set, C.MAP_MIN_SLOWDOWN,
         self._speed_limit if (self._is_freeway and self._speed_limit > 0.0) else 0.0,
-        cur_bearing=self._cur_bearing if v_ego > 5.0 else None)   # behindmap-se
+        cur_bearing=self._cur_bearing if v_ego > 5.0 else None,   # behindmap-se
+        min_raw_v=self._ramp_skip_v(v_ego, v_curve))               # rampskip-se
     except Exception as e:
       # foldlog2pnw (Rule 2): this was a bare `except Exception: return`, so a failure silently switched map-curve
       # anticipation off and left only the vision cap. The fallback is unchanged -- no map curve, vision's picture
@@ -416,6 +443,13 @@ class VTSCController:
     """Return the VTSC-capped cruise speed (m/s). v_cruise when disabled / no curve. Safe: <= v_cruise."""
     now = time.monotonic()
     self._read_enabled(now)
+    try:                                         # rampskip-se
+      cs = sm['carState']
+      if cs.leftBlinker or cs.rightBlinker:
+        self._blinker_t = now
+    except Exception:
+      pass
+    self._blinker = now - self._blinker_t < RAMP_BLINKER_HOLD_S
     dt = min(max((now - self._last_t) if self._last_t is not None else DT_MDL, 1e-3), 0.5)
     self._last_t = now
     # curvefloor2pnw: reset BEFORE the early returns below -- otherwise a disabled tick (or a modelV2

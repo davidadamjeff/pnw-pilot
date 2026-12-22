@@ -386,7 +386,8 @@ def most_binding_map_curve(points, cur_lat, cur_lon, v_ego: float, horizon_m: fl
                            sharp_v: float = C.SHARP_CURVE_V, speed_scale: float = 1.0,
                            v_cruise_cap: float = float('inf'),
                            min_slowdown: float = C.MAP_MIN_SLOWDOWN,
-                           floor_limit: float = 0.0, floor_depth: float = C.MAP_FLOOR_DEPTH, cur_bearing=None):
+                           floor_limit: float = 0.0, floor_depth: float = C.MAP_FLOOR_DEPTH, cur_bearing=None,
+                           min_raw_v: float = 0.0):
   """sharpcurve2pnw: scan pfeiferj map path points {latitude,longitude,velocity} within horizon_m and
   return (v_target, dist, is_sharp) of the curve whose decel-limited brake cap is the LOWEST right now
   — i.e. the one to start slowing for first. This is the distance-based lookahead: a far sharp curve
@@ -413,6 +414,8 @@ def most_binding_map_curve(points, cur_lat, cur_lon, v_ego: float, horizon_m: fl
     except (KeyError, TypeError, ValueError):
       continue
     if tv <= 0.0 or not (0.0 < d <= horizon_m):
+      continue
+    if tv < min_raw_v:                                  # rampskip-se: an exit/junction ramp, not our road
       continue
     if _behind(cur_lat, cur_lon, p, cur_bearing, d):    # behindmap-se
       continue
