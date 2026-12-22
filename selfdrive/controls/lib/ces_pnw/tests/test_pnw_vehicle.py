@@ -783,7 +783,10 @@ def test_lcboost_gas_before_moving_out_left():
   assert f({"t": now, "dir": "left", "lc": [50.0, 26.0, 0]}, 27.0, 36.0, None, now) is None          # slower car
   assert f({"t": now, "dir": "right", "lcc": 0}, 27.0, 36.0, None, now) is None                       # right: never
   assert f({"t": now, "dir": "left", "lcc": 2}, 27.0, 36.0, None, now) is None                        # already over
-  close = FakeLead(d_rel=25.0, v_lead_k=26.0, a_lead_k=0.0)                     # 0.9 s behind: no gas
+  # A7 15:23:28: 114 km/h, own lead 30 m at 110, left car 24 m at 134 -> gas now (was blocked)
+  a7 = FakeLead(d_rel=30.0, v_lead_k=30.6, a_lead_k=0.0)
+  assert f({"t": now, "dir": "left", "lc": [23.8, 37.1, 0]}, 31.7, 38.9, a7, now) >= 0.5
+  close = FakeLead(d_rel=18.0, v_lead_k=26.0, a_lead_k=0.0)                     # 0.55 s behind: no gas
   assert f({"t": now, "dir": "left", "lcc": 0}, 27.0, 36.0, close, now) is None
   braking = FakeLead(d_rel=60.0, v_lead_k=27.0, a_lead_k=-1.0)
   assert f({"t": now, "dir": "left", "lcc": 0}, 27.0, 36.0, braking, now) is None

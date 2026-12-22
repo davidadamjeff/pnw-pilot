@@ -1253,11 +1253,14 @@ class PnwVehicle:
       a = min(max((vt - v_ego) / 4.0, _LCB_MIN), _LCB_MAX)
       if lead is not None and bool(lead.status):
         d, vl, al = float(lead.dRel), float(lead.vLeadK), float(lead.aLeadK)
-        if d < 1.2 * v_ego + 3.0 or al < -0.5:
+        # lcboost2-se (A7 15:23:28, driver): gas even 30 m behind the own lead at 114 km/h -- moving out slow into
+        # the fast lane is the danger. Only a lead closer than 0.6 s, braking, or one we would be within 0.5 s of
+        # after 2 s of this gas stops it (we are normally out of its lane by then).
+        if d < 0.6 * v_ego + 3.0 or al < -0.5:
           return None
-        t = 3.0
+        t = 2.0
         gap = d + (vl - v_ego) * t - 0.5 * a * t * t
-        if gap < 0.8 * (v_ego + a * t) + 3.0:
+        if gap < 0.5 * (v_ego + a * t) + 2.0:
           return None
       return a
     except (TypeError, ValueError, IndexError, AttributeError):
