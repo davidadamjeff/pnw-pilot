@@ -197,6 +197,11 @@ class FarLeadFilter:
     if not ok or not math.isfinite(d) or not math.isfinite(vl) or not math.isfinite(v_ego):
       self.hist = []
       return radar_state
+    if getattr(lead, "radar", False) is True:
+      # radarse: a radar-measured lead has a true closing speed -- the vision-noise filter is not needed
+      self.hist = []
+      self.use = None
+      return radar_state
     if self.hist and abs(d - self.hist[-1][1]) > max(FL_JUMP_M, FL_JUMP_FRAC * self.hist[-1][1]):
       self.hist = []
     if not self.hist:

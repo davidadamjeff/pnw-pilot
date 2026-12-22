@@ -508,7 +508,9 @@ class SelfdriveD:
           self.events.add(EventName.cameraFrameRate)
     if not REPLAY and self.rk.lagging:
       self.events.add(EventName.selfdrivedLagging)
-    if self.CP.openpilotLongitudinalControl:
+    # radarse: with the opted-in Tesla radar a radar error only switches radard to vision leads -- no disengage
+    radar_se = (not self.CP.radarUnavailable) and str(self.CP.carFingerprint) == "TESLA_MODEL_S_HW2"
+    if self.CP.openpilotLongitudinalControl and not radar_se:
       if self.sm['radarState'].radarErrors.canError:
         self.events.add(EventName.canError)
       elif self.sm['radarState'].radarErrors.radarUnavailableTemporary:

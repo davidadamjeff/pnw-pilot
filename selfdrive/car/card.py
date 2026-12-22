@@ -103,6 +103,17 @@ def car_swapped_for_oplong(stored_car: str, cur_car: str, brand: str) -> bool:
   return bool(stored_car) and stored_car != cur_car
 
 
+
+# radarse: cars whose radar is opt-in via TeslaRadarSE
+RADAR_SE_CARS = ("TESLA_MODEL_S_HW2",)
+
+
+def radar_se_wanted(params, fingerprint) -> bool:
+  try:
+    return str(fingerprint) in RADAR_SE_CARS and params.get_bool("TeslaRadarSE")
+  except Exception:
+    return False
+
 class Car:
   CI: CarInterfaceBase
   RI: RadarInterfaceBase
@@ -156,6 +167,9 @@ class Car:
           cached_params = _cached_params
 
       self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params, num_pandas=num_pandas)
+      # radarse: the Model S HW2/HW3-retrofit Bosch radar (CAN bus 1) is marked unavailable upstream; opt in with TeslaRadarSE
+      if radar_se_wanted(self.params, self.CI.CP.carFingerprint):
+        self.CI.CP.radarUnavailable = False
       self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP)
       self.CP = self.CI.CP
 
@@ -549,9 +563,18 @@ class Car:
     if gear_park is not None:
       self.params.put_bool_nonblocking("GearPark", gear_park)
 
+    # radarse: the Bosch interface returns its last frame on every 100 Hz card tick; liveTracks is a 20 Hz service
+    # (radard's frequency check would mark radarState invalid), so publish every 5th tick. Radar errors stay in the
+    # message (radard falls back to vision) but do not invalidate it.
+    radar_se = (not self.CP.radarUnavailable) and self.CP.carFingerprint in RADAR_SE_CARS
+    if radar_se:
+      self._radar_se_frame = getattr(self, "_radar_se_frame", 0) + 1
+      if RD is not None:
+        self._radar_se_last = RD
+      RD = getattr(self, "_radar_se_last", None) if self._radar_se_frame % 5 == 0 else None
     if RD is not None:
       tracks_msg = messaging.new_message('liveTracks')
-      tracks_msg.valid = not any(RD.errors.to_dict().values())
+      tracks_msg.valid = True if radar_se else not any(RD.errors.to_dict().values())
       tracks_msg.liveTracks = RD
       self.pm.send('liveTracks', tracks_msg)
 

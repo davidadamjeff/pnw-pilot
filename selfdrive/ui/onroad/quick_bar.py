@@ -6,6 +6,8 @@
             cruise control OFF -- otherwise a short note says so and nothing changes.
   map       curve slowdown from map curves (VtscMapCurves)
   eye       curve slowdown from the camera (not DisableVtscVision)
+  radar     use the car's radar for the lead (TeslaRadarSE). Like Dashcam it takes effect through an onroad cycle, so it
+            is only switched with openpilot and cruise off. Shown amber while radard runs on vision only (radar error).
 The curve switches are read by the planner within a second; turning one on also clears the master opt-out
 (DisableVtsc), turning both off leaves it as it is.
 """
@@ -27,7 +29,7 @@ ON = rl.Color(240, 240, 240, 245)
 OFF = rl.Color(170, 170, 170, 200)
 CAM_ON = rl.Color(230, 70, 60, 245)
 NOTE_BG = rl.Color(20, 20, 20, 230)
-KEYS = ("dark", "dashcam", "map", "vision")
+KEYS = ("dark", "dashcam", "radar", "map", "vision")
 REFRESH_S = 1.0
 NOTE_S = 2.5
 
@@ -40,7 +42,7 @@ class QuickBar(Widget):
     except Exception:
       self._p = None
     self._rects: dict[str, rl.Rectangle] = {}
-    self._st = {"dashcam": False, "map": False, "vision": True}
+    self._st = {"dashcam": False, "map": False, "vision": True, "radar": False}
     self._last = 0.0
     self._note = ("", 0.0)
     self.font = _load_ttf("Inter-Medium.ttf", gui_app.font(FontWeight.MEDIUM))
@@ -56,6 +58,7 @@ class QuickBar(Widget):
         "dashcam": not self._p.get_bool("OpenpilotEnabledToggle"),
         "map": (not off) and self._p.get_bool("VtscMapCurves"),
         "vision": (not off) and not self._p.get_bool("DisableVtscVision"),
+        "radar": self._p.get_bool("TeslaRadarSE"),
       }
     except Exception:
       pass
@@ -76,11 +79,17 @@ class QuickBar(Widget):
     if self._p is None:
       return
     try:
-      if key == "dashcam":
+      if key in ("dashcam", "radar"):
         sm = ui_state.sm
         if sm["selfdriveState"].enabled or sm["carState"].cruiseState.enabled:
           self._note = ("Stäng av farthållaren först", time.monotonic())
           return
+      if key == "radar":
+        on = not self._st["radar"]
+        self._p.put_bool("TeslaRadarSE", on)
+        self._p.put_bool("OnroadCycleRequested", True)
+        self._note = ("Radar " + ("på" if on else "av") + " – startar om", time.monotonic())
+      elif key == "dashcam":
         to_dashcam = not self._st["dashcam"]
         self._p.put_bool("OpenpilotEnabledToggle", not to_dashcam)
         self._p.put_bool("OnroadCycleRequested", True)
@@ -154,11 +163,33 @@ class QuickBar(Widget):
       rl.draw_ellipse_lines(int(c.x), int(c.y), 25, 14, col)
       rl.draw_ring(c, 6, 9, 0, 360, 24, col)
 
+  def _radar(self, c, on):
+    col = OFF
+    if on:
+      col = ON
+      try:
+        rs = ui_state.sm["radarState"]
+        if any(rs.radarErrors.to_dict().values()):
+          col = rl.Color(245, 185, 60, 255)      # amber: radar error, vision-only leads
+      except Exception:
+        pass
+    o = rl.Vector2(c.x, c.y + 16)
+    if on:
+      rl.draw_circle_sector(o, 40, -135, -45, 24, col)
+      rl.draw_circle_sector(o, 31, -135, -45, 24, BG)
+      rl.draw_circle_sector(o, 24, -135, -45, 24, col)
+      rl.draw_circle_sector(o, 15, -135, -45, 24, BG)
+      rl.draw_circle_v(o, 7, col)
+    else:
+      rl.draw_ring(o, 35, 39, -135, -45, 24, col)
+      rl.draw_ring(o, 19, 23, -135, -45, 24, col)
+      rl.draw_ring(o, 4, 7, 0, 360, 16, col)
+
   def _render(self, rect):
     self._read()
     self._rects = {}
     x = rect.x + 26
-    y = rect.y + rect.height * 0.22
+    y = rect.y + rect.height * 0.18
     for key in KEYS:
       r = rl.Rectangle(x, y, SIZE, SIZE)
       self._rects[key] = r
@@ -168,6 +199,8 @@ class QuickBar(Widget):
         self._moon(c)
       elif key == "dashcam":
         self._camera(c, self._st["dashcam"])
+      elif key == "radar":
+        self._radar(c, self._st["radar"])
       elif key == "map":
         self._map(c, self._st["map"])
       else:
