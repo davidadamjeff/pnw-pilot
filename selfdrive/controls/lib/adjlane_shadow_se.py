@@ -34,7 +34,11 @@ LC_PERIOD_S = 0.5
 GAP_T = 1.0                 # s, Xtra following time for a_match
 STOP_DISTANCE = 6.0
 # sideradar-se: live use (planner), only where the radar can tell the lanes apart reliably
-LIVE_D_MAX = 50.0           # m
+# 2026-12-22 log (6 segments, 12 000 moving tracks at > 54 km/h): share of cars within 0.6 m of a lane line /
+# lane flips per 10 s / lateral jitter p90 by distance: 20-50 m 1-2 % / 0.1 / 0.2 m, 50-70 m 5 % / 0.3 / 0.25 m,
+# 70-90 m 10 % / 0.9 / 0.3 m, > 90 m 15-20 % / 0.6-1.8 / 0.3-0.4 m.
+LIVE_D_MAX = 50.0           # m, cut-in: needs the sideways speed, so only where the jitter is small
+LIVE_LC_D_MAX = 70.0        # m, lane-change target: only the lane and the speed are needed
 
 
 def _interp_line(line, d):
@@ -152,7 +156,7 @@ class AdjLaneShadow:
     # sideradar-se live state for the planner
     live_lc = None
     if lc_state in ("pre", "start", "finish") and lc_dir in ("left", "right"):   # whole change: keep tracking it
-      near = [c for c in lanes[lc_dir] if c[0] <= LIVE_D_MAX]
+      near = [c for c in lanes[lc_dir] if c[0] <= LIVE_LC_D_MAX]
       if near:
         c = min(near)
         live_lc = (c[0], c[1])
