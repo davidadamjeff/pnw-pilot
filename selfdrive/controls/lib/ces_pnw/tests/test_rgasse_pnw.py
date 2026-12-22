@@ -96,3 +96,40 @@ def test_stops_moving_out_near_an_object_on_that_side():
   t, off = drive(rg, 2.0, t)
   t, off2 = drive(rg, 5.0, t, sd=(5.0, 0.25))
   assert abs(off2 - off) < 1e-6                       # held, not further out
+
+
+# --- rgpos-se --------------------------------------------------------------------------------------------
+def _active(rg, side="L"):
+  from openpilot.selfdrive.controls.lib.rgasse_pnw import QUEUE_S
+  t = 0.0
+  for _ in range(int(QUEUE_S / 0.1) + 2):
+    rg.update(True, 0.0, None, 1.0, 3.0, None, t, 0.1)
+    t += 0.1
+  rg.update(True, 0.0, None, 1.0, 3.0, {"side": side, "t": t}, t, 0.1)
+  return t
+
+
+def test_rgpos_targets_follow_the_line():
+  from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse
+  for pos, expect in ((0, 0.5 * 3.5 - 0.98 - 0.05), (1, 0.5 * 3.5 - 0.98 + 0.15), (2, 0.5 * 3.5 - 0.98 + 0.32)):
+    rg = Rettungsgasse()
+    rg.pos = pos
+    t = _active(rg, "L")
+    for _ in range(300):
+      t += 0.1
+      off = rg.update(True, 0.0, None, 1.0, 3.0, None, t, 0.1, lane_width=3.5)
+    assert abs(off + expect) < 1e-6
+
+
+def test_rgpos_dismiss_then_reopen_waits_for_tap():
+  from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, AUTO_S
+  rg = Rettungsgasse()
+  t = _active(rg, "X")
+  assert rg.state == "off"
+  t += 1.0
+  rg.update(True, 0.0, None, 1.0, 3.0, {"side": "S", "t": t}, t, 0.1)
+  assert rg.state == "suggest"
+  for _ in range(int(AUTO_S / 0.1) + 20):
+    t += 0.1
+    rg.update(True, 0.0, None, 1.0, 3.0, {"side": "S", "t": t - 5}, t, 0.1)
+  assert rg.state == "suggest" and rg.side is None          # no auto-pick after a reopen

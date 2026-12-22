@@ -24,6 +24,14 @@ RATE_IN = 0.10              # m/s
 RATE_OUT = 0.10             # m/s
 LANE_ROOM = 2.5             # m between our lane line and the road edge = there is a lane on that side
 NO_LANE = 1.5               # m: less than this = no lane on that side
+# rgpos-se (driver 2026-12-22): where the wheels on the corridor side go, relative to that lane line. Values are
+# how far the BODY edge ends up outside the line (Model S: body half 0.98 m, tyre centre ~0.83 m, tyre ~0.25 m wide).
+#   0 = "Innanför": wheels just inside the line   1 = "På linjen": wheels on the line   2 = "Över": wheels just over it
+POS_BODY_OUT = (-0.05, 0.15, 0.32)
+POS_NAMES = ("Innanför", "På linjen", "Över")
+POS_DEFAULT = 1
+CAR_HALF_WIDTH = 0.98       # m, Model S body
+MAX_OFFSET = 1.3            # m, never further than this from the lane centre
 
 
 def suggest_side(left_room, right_room):
@@ -49,16 +57,19 @@ class Rettungsgasse:
     self.slow_s = 0.0
     self.fast_s = 0.0
     self.since = 0.0                    # monotonic time the queue started
-    self.want = OFFSET_M                # the driver's step (RgOffset)
-    self.limit = OFFSET_M               # what the lane allows right now
+    self.want = OFFSET_M                # target offset now (m), from the position and the lane width
+    self.limit = OFFSET_M               # kept for the status/UI
+    self.pos = POS_DEFAULT              # rgpos-se: 0 inside / 1 on / 2 over the line (RgPos)
+    self.no_auto = False                # rgpos-se: reopened by the driver -> wait for a tap, no auto-pick
 
   def update(self, enabled: bool, v_ego: float, lead_d, left_room, right_room, choice, now: float,
-             dt: float, line_limit: float = 2.0, side_dist: tuple = (5.0, 5.0)) -> float:
+             dt: float, line_limit: float = 2.0, side_dist: tuple = (5.0, 5.0), lane_width=None) -> float:
     """lead_d: m to the lead (None = no lead). choice: {"side": "L"|"R"|"X", "t": monotonic} or None.
     line_limit: the most the car may move inside its lane right now (m). Returns the offset (m, +right)."""
     if not enabled:
       self.state, self.side, self.sug = "idle", None, None
       self.slow_s = self.fast_s = 0.0
+      self.no_auto = False
     else:
       queued = v_ego < QUEUE_V and (v_ego < 0.5 or (lead_d is not None and lead_d < LEAD_D))
       self.slow_s = self.slow_s + dt if queued else 0.0
@@ -70,6 +81,7 @@ class Rettungsgasse:
             self.state, self.sug, self.side, self.since = "suggest", sug, None, now
       elif self.fast_s >= EXIT_S:
         self.state, self.side, self.sug = "idle", None, None
+        self.no_auto = False
       if self.state in ("suggest", "active", "off"):
         c = choice if isinstance(choice, dict) else None
         if c is not None and float(c.get("t", 0.0)) >= self.since:
@@ -78,12 +90,21 @@ class Rettungsgasse:
             self.state, self.side = "active", s
           elif s == "X":
             self.state, self.side = "off", None
-        elif self.state == "suggest" and self.sug is not None and now - self.since >= AUTO_S:
+          elif s == "S" and self.state == "off":          # rgpos-se: reopened from the minimised card
+            self.state, self.side, self.since, self.no_auto = "suggest", None, now, True
+        elif self.state == "suggest" and self.sug is not None and not self.no_auto and now - self.since >= AUTO_S:
           self.state, self.side = "active", self.sug
     target = 0.0
     self.limit = max(0.0, float(line_limit))
     if self.state == "active" and self.side is not None:
-      m = float(np.clip(self.want, 0.0, self.limit))
+      if lane_width is not None:
+        # rgpos-se: from the line, not a fixed distance (the old +/- steps)
+        p = self.pos if self.pos in (0, 1, 2) else POS_DEFAULT
+        self.want = float(np.clip(0.5 * float(lane_width) - CAR_HALF_WIDTH + POS_BODY_OUT[p], 0.0, MAX_OFFSET))
+        self.limit = self.want
+        m = self.want
+      else:
+        m = float(np.clip(self.want, 0.0, self.limit))
       target = -m if self.side == "L" else m
       # ultrasonics: stop moving out once something on that side is within SIDE_MIN (hold, never pull further)
       d = side_dist[0] if self.side == "L" else side_dist[1]
@@ -98,7 +119,7 @@ class Rettungsgasse:
     if self.state == "suggest" and self.sug is not None:
       auto = max(0.0, AUTO_S - (now - self.since))
     return {"st": self.state, "sug": self.sug, "side": self.side, "auto": None if auto is None else round(auto, 1),
-            "off": round(self.offset, 2), "want": round(self.want, 2), "lim": round(self.limit, 2),
+            "off": round(self.offset, 2), "want": round(self.want, 2), "lim": round(self.limit, 2), "pos": self.pos,
             "since": self.since, "t": now}
 
 

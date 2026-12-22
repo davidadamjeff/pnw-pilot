@@ -20,7 +20,7 @@ GROUPS = [
   ("Körning", ["Personality", "DisengageOnBrake", "DisengageOnAccelerator", "NudgeForLaneChange", "DisableLaneCentering",
                "DmMode", "AlwaysOnDM", "IsLdwEnabled"]),
   ("Kurvor och placering", ["DisableVtsc", "VtscMapCurves", "DisableVtscVision", "DisableCurveLanePos", "UltrasonicAssist",
-                            "RettungsgasseSE", "RgOffset"]),
+                            "RettungsgasseSE", "RgPos"]),
   ("Fart, CES och gränser", ["CESMode", "HideCESDebug", "Ces2Core", "CESTurns", "AutoSpeedReduce", "RainMode",
                              "NoSpeedLimitDisplay"]),
   ("Navigering, kartor och varningar", ["NavigationSE", "NavSpeedControl", "NavTurnDesires", "DisableLocationServices",
@@ -41,8 +41,8 @@ SELECTS = {
   "RainMode": ("Regn", "Extra långsamt i kurvor när det regnar. Ställ tillbaka när vägen är torr.", ["Inget", "Lätt", "Kraftigt"]),
   "DmMode": ("Förarövervakning", "Hur länge du får titta bort innan den varnar. Stängs aldrig av helt.",
              ["Vanlig", "Motorväg", "Avslappnad"]),
-  "RgOffset": ("Rettungsgasse-avstånd", "Hur långt åt sidan i kö (cm). Samma som − / + på skärmen.",
-               ["30", "40", "50", "60", "70", "80", "90", "100"]),
+  "RgPos": ("Rettungsgasse-placering", "Var hjulen på gassesidan hamnar mot linjen i kö. Samma som knapparna på skärmen.",
+            ["Innanför", "På linjen", "Över"]),
 }
 
 # Swedish texts for the phone page: (title, description). A key missing here falls back to the screen's English text.
@@ -134,7 +134,9 @@ SV_OPTS = {
   "DmMode": ["Vanlig förarövervakning överallt",
              "Lite mer tid på motorväg (30 s blick, 60 s telefon), annars vanlig",
              "Mest tid överallt (bara om aktiverat i inställningsfilen)"],
-  "RgOffset": None,
+  "RgPos": ["Hjulen precis innanför linjen (bilen stannar i sitt körfält)",
+            "Hjulen på linjen",
+            "Hjulen precis över linjen (mest plats i gassen)"],
 }
 
 
@@ -195,12 +197,6 @@ def _select_value(params, key) -> int:
   if key == "Personality":
     p = _int(params, "LongitudinalPersonality", 1)
     return 0 if (params.get_bool("XtraFollow") and p == 0) else p + 1
-  if key == "RgOffset":
-    try:
-      cm = int(round(float(params.get("RgOffset", return_default=True) or 0.6) * 100))
-    except (TypeError, ValueError):
-      cm = 60
-    return min(range(8), key=lambda i: abs(30 + 10 * i - cm))
   return _int(params, key)
 
 
@@ -248,8 +244,6 @@ def set_setting(params, key: str, value, toggles: dict | None = None) -> None:
     elif key == "CESMode":
       params.put("CESMode", i)
       params.put_bool("ConditionalExperimentalSwitching", i > 0)
-    elif key == "RgOffset":
-      params.put("RgOffset", round(0.3 + 0.1 * i, 2))
     else:
       params.put(key, i)
     return

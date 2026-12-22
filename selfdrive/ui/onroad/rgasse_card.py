@@ -8,7 +8,7 @@ import time
 import pyray as rl
 
 from openpilot.common.params import Params
-from openpilot.selfdrive.controls.lib.rgasse_pnw import step as rg_step, OFFSET_M
+from openpilot.selfdrive.controls.lib.rgasse_pnw import POS_NAMES, POS_DEFAULT
 from openpilot.selfdrive.ui.onroad.nav_se_card import _load_ttf
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -47,7 +47,7 @@ class RettungsgasseCard(Widget):
       self._params = Params()
     except Exception:
       self._params = None
-    self._want = None             # our own +/- value, shown at once
+    self._pos = None              # rgpos-se: our own position tap, shown at once
     self.font = _load_ttf("Inter-Medium.ttf", gui_app.font(FontWeight.MEDIUM))
     self.font_bold = _load_ttf("Inter-Bold.ttf", gui_app.font(FontWeight.BOLD))
 
@@ -55,12 +55,11 @@ class RettungsgasseCard(Widget):
     """True = the tap was ours (don't toggle the sidebar)."""
     for side, r in self._rects.items():
       hit = rl.Rectangle(r.x - 12, r.y - 12, r.width + 24, r.height + 24)
-      if rl.check_collision_point_rec(pos, hit) and side in ("+", "-"):
-        cur = self._want if self._want is not None else float(self._st.get("want") or OFFSET_M)
-        self._want = rg_step(cur, side == "+")
+      if rl.check_collision_point_rec(pos, hit) and side in ("P0", "P1", "P2"):
+        self._pos = int(side[1])
         try:
           if self._params is not None:
-            self._params.put_nonblocking("RgOffset", float(self._want))   # kept for the next queue
+            self._params.put_nonblocking("RgPos", self._pos)   # kept for the next queue
         except Exception:
           pass
         return True
@@ -101,11 +100,9 @@ class RettungsgasseCard(Widget):
     r = rl.Rectangle(x, y, w, _BTN_H)
     self._rects[key] = r
     rl.draw_rectangle_rounded(r, 0.3, 12, fill)
-    if key in ("+", "-"):
-      c, d = rl.Vector2(x + w / 2, y + _BTN_H / 2), 30
-      rl.draw_line_ex(rl.Vector2(c.x - d, c.y), rl.Vector2(c.x + d, c.y), 12, WHITE)
-      if key == "+":
-        rl.draw_line_ex(rl.Vector2(c.x, c.y - d), rl.Vector2(c.x, c.y + d), 12, WHITE)
+    if key in ("P0", "P1", "P2", "S"):
+      tw = measure_text_cached(self.font_bold, label, 40).x
+      rl.draw_text_ex(self.font_bold, label, rl.Vector2(x + (w - tw) / 2, y + (_BTN_H - 40) / 2), 40, 0, WHITE)
       return
     if key == "X":
       c, d = rl.Vector2(x + w / 2, y + _BTN_H / 2), 26
@@ -120,6 +117,17 @@ class RettungsgasseCard(Widget):
     st = self._st
     state = st.get("st")
     self._rects = {}
+    if state == "off":
+      # rgpos-se: dismissed with X -> a small tab while the queue lasts; a tap brings the card back
+      w, h = 420, _BTN_H * 0.6
+      x = rect.x + (rect.width - w) / 2
+      y = rect.y + rect.height - h - _BOTTOM
+      r = rl.Rectangle(x, y, w, h)
+      self._rects["S"] = r
+      rl.draw_rectangle_rounded(r, 0.4, 10, BG)
+      tw = measure_text_cached(self.font_bold, "Rettungsgasse  ▴", 40).x
+      rl.draw_text_ex(self.font_bold, "Rettungsgasse  ▴", rl.Vector2(x + (w - tw) / 2, y + (h - 40) / 2), 40, 0, WHITE)
+      return
     if state not in ("suggest", "active"):
       return
     side = st.get("side")
@@ -148,20 +156,17 @@ class RettungsgasseCard(Widget):
       bx += _BTN_W + _GAP
     self._button("X", bx, by, _X_W, "", BTN)
     if active:
-      # second row: - [distance] +   (the saved step; the car shows how far it really is out)
+      # rgpos-se: second row = where the corridor-side wheels go: inside / on / over the line (saved in RgPos)
       by += _BTN_H + _GAP
+      pos = self._pos if self._pos is not None else int(st.get("pos", POS_DEFAULT))
+      if self._pos is not None and int(st.get("pos", -1)) == self._pos:
+        self._pos = None           # controlsd has it now
+      bw = (w - 2 * _PAD - 2 * _GAP) / 3
       bx = x + _PAD
-      self._button("-", bx, by, _X_W, "", BTN)
-      self._button("+", x + w - _PAD - _X_W, by, _X_W, "", BTN)
-      want = self._want if self._want is not None else float(st.get("want") or OFFSET_M)
-      if self._want is not None and abs(float(st.get("want") or 0) - self._want) < 1e-3:
-        self._want = None          # controlsd has it now
-      lim = float(st.get("lim") or 0.0)
+      for i, name in enumerate(POS_NAMES):
+        self._button(f"P{i}", bx, by, bw, name, ACTIVE if pos == i else BTN)
+        bx += bw + _GAP
       now_cm = int(round(abs(float(st.get("off") or 0.0)) * 100))
-      line1 = f"{now_cm} cm"
-      line2 = f"mål {int(round(want * 100))} cm" + (f" · max {int(round(lim * 100))}" if 0.0 < lim < want else "")
-      cx = x + w / 2
-      t1 = measure_text_cached(self.font_bold, line1, 64).x
-      rl.draw_text_ex(self.font_bold, line1, rl.Vector2(cx - t1 / 2, by + 14), 64, 0, WHITE)
-      t2 = measure_text_cached(self.font, line2, 36).x
-      rl.draw_text_ex(self.font, line2, rl.Vector2(cx - t2 / 2, by + 92), 36, 0, DIM)
+      info = f"{now_cm} cm åt {'vänster' if side == 'L' else 'höger'}"
+      tw = measure_text_cached(self.font, info, 34).x
+      rl.draw_text_ex(self.font, info, rl.Vector2(x + w - _PAD - tw, y + _PAD + 8), 34, 0, DIM)
