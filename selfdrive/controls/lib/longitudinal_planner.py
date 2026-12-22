@@ -19,7 +19,7 @@ from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCContro
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller import SpeedAdjustController  # speedadjust2pnw
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle  # standstillsoft2pnw
 from openpilot.selfdrive.controls.lib.leadloss_pnw import LeadLossHoldShadow  # leadloss2pnw (shadow)
-from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, overtake_floor  # lcguard-se, overtake-se
+from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, overtake_floor, FarLeadFilter  # lcguard-se, overtake-se, farlead-se
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params  # xtra-se
@@ -281,6 +281,13 @@ class LongitudinalPlanner:
       radar_plan = self.lc_guard.update(sm['radarState'], lane_changing, v_ego, self.dt)
     except Exception:
       radar_plan = sm['radarState']
+    # farlead-se: don't brake for a far (> 70 m) lead whose distance says it is not closing.
+    if not hasattr(self, "far_lead"):
+      self.far_lead = FarLeadFilter()
+    try:
+      radar_plan = self.far_lead.update(radar_plan, v_ego, self.dt)
+    except Exception:
+      pass
     lead_plan = radar_plan.leadOne if sm.alive['radarState'] else None
     lc_t = self.veh.lane_change_t_follow(
       lane_changing,

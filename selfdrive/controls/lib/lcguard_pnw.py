@@ -126,3 +126,76 @@ def overtake_floor(lead, v_ego: float, blinker_left: bool, blinker_right: bool,
     return None
   closing = max(v_ego - vl, 0.0)
   return -max(OT_BASE, OT_K * closing * closing / (2.0 * room))
+
+
+# farlead-se (driver 2026-12-22): the camera-only lead speed is unreliable beyond ~70 m. Logs from the A7: right after
+# a lane change (and under a viaduct) a car 70-100 m ahead got vRel -15..-25 km/h while the distance to it was
+# GROWING, and the planner braked 0.3-0.9 m/s^2 for 2-3 s -- the driver answered with the throttle. For a far lead
+# this never plans with a closing speed the measured distance contradicts:
+#   * just after the lead jumped (a new car, FL_NEW_S): no closing at all, unless the model's own TTC is short;
+#   * otherwise: closing speed = the smaller of the model's and the distance-rate's (both must say "closing").
+# It only ever makes the lead faster (less braking), and only beyond FL_MIN_D with a TTC above FL_MIN_TTC.
+FL_MIN_D = 70.0           # m
+FL_MIN_TTC = 6.0          # s: below this (model closing speed) the lead is believed as is
+FL_NEW_S = 1.5            # s a newly appeared/jumped lead is not braked for
+FL_JUMP_M = 8.0           # m change in one tick = a different car
+FL_RATE_S = 1.0           # s window for the distance rate
+FL_MIN_V = 15.0           # m/s
+
+
+class _SpeedView:
+  """Read-only stand-in for a radarState lead with a replaced vLead/vRel."""
+
+  def __init__(self, lead, v_lead: float, v_ego: float) -> None:
+    self._lead = lead
+    self.vLead = v_lead
+    self.vRel = v_lead - v_ego
+
+  def __getattr__(self, name):
+    return getattr(self._lead, name)
+
+
+class FarLeadFilter:
+  def __init__(self) -> None:
+    self.hist: list[tuple[float, float]] = []   # (t, dRel)
+    self.t = 0.0
+    self.new_until = 0.0
+    self.active = False
+
+  def update(self, radar_state, v_ego: float, dt: float):
+    self.t += dt
+    self.active = False
+    try:
+      lead = radar_state.leadOne
+      ok = bool(lead.status)
+      d, vl = _f(lead.dRel), _f(lead.vLead)
+    except (AttributeError, TypeError, ValueError):
+      self.hist = []
+      return radar_state
+    if not ok or not math.isfinite(d) or not math.isfinite(vl) or not math.isfinite(v_ego):
+      self.hist = []
+      self.new_until = self.t + FL_NEW_S
+      return radar_state
+    if self.hist and abs(d - self.hist[-1][1]) > FL_JUMP_M:
+      self.hist = []
+      self.new_until = self.t + FL_NEW_S
+    if not self.hist and self.new_until < self.t - 1.0:
+      self.new_until = self.t + FL_NEW_S       # first sight ever
+    self.hist.append((self.t, d))
+    while self.hist and self.hist[0][0] < self.t - FL_RATE_S:
+      self.hist.pop(0)
+    closing = v_ego - vl                       # model, m/s (> 0 = closing)
+    if d < FL_MIN_D or v_ego < FL_MIN_V or closing <= 0.0 or d / closing < FL_MIN_TTC:
+      return radar_state
+    if self.t < self.new_until:
+      use = 0.0
+    else:
+      span = self.hist[-1][0] - self.hist[0][0]
+      if span < 0.5 * FL_RATE_S:
+        return radar_state
+      rate_closing = -(self.hist[-1][1] - self.hist[0][1]) / span
+      use = max(0.0, min(closing, rate_closing))
+    if use >= closing - 0.3:
+      return radar_state
+    self.active = True
+    return _RadarView(radar_state, _SpeedView(lead, v_ego - use, v_ego), radar_state.leadTwo)
