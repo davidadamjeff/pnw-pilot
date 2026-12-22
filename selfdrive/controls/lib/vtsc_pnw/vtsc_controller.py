@@ -440,7 +440,7 @@ class VTSCController:
 
   def _path_log(self, sm, v_cruise: float, v_ego: float, out: float) -> None:
     """pathmatch-se / curveshadow-se (driver 2026-12-22, SHADOW ONLY -- driving unchanged). 2 Hz jsonl, while the
-    map or the camera asks for a curve speed or the car is in a curve (|lat acc| >= 1 m/s^2), engaged OR not:
+    map or the camera asks for a curve speed or sees a curve, or the car is in one (|lat acc| >= 0.4), engaged OR not:
     * what the camera alone and the map alone want (target, distance, decel needed to make it);
     * whether the map's curve lies on the model's predicted (green) path (path_match_se) -- "map, if right road";
     * what actually happened: speed, accel, lateral accel, engaged, the driver's gas/brake/steer -- so the driver's
@@ -457,7 +457,10 @@ class VTSCController:
       lat = 0.0
     map_wants = 0.0 < map_raw < v_cruise - 1.0
     cam_wants = 0.0 < cam_v < v_cruise - 1.0
-    if not (map_wants or cam_wants or abs(lat) >= 1.0):
+    # driver 2026-12-22: every curve, motorway and 80+ included -- not only those that ask for less than the set
+    # speed. A gentle motorway bend (R 1500 m at 120 km/h) is ~0.75 m/s^2; 0.4 catches R < ~2800 m at 120.
+    cam_sees = 0.0 < cam_v < 1.5 * v_ego
+    if not (map_wants or cam_wants or cam_sees or abs(lat) >= 0.4):
       return
     self._pl_t = now
     from openpilot.selfdrive.controls.lib.vtsc_pnw.path_match_se import map_path_match
@@ -475,7 +478,7 @@ class VTSCController:
     import json, os
     path = "/data/pnw/vtsc_path.jsonl"
     try:
-      if os.path.getsize(path) > 4_000_000:
+      if os.path.getsize(path) > 10_000_000:   # every curve now: ~3 MB per hour of winding motorway
         os.replace(path, path + ".1")
     except OSError:
       pass
