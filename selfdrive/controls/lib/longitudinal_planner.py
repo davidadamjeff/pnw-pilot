@@ -383,8 +383,13 @@ class LongitudinalPlanner:
       # overtake-se: blinker on to pass -> don't slow down for the car being left beyond a 0.8 s gap.
       try:
         cs = sm['carState']
-        ot_floor = overtake_floor(lead_plan, v_ego, bool(cs.leftBlinker), bool(cs.rightBlinker),
-                                  bool(cs.leftBlindspot), bool(cs.rightBlindspot))
+        meta = sm['modelV2'].meta                                  # otlc-se: the whole change, not just the blinker
+        lcs, lcd = str(meta.laneChangeState), str(meta.laneChangeDirection)
+        moving = lcs in ("laneChangeStarting", "laneChangeFinishing")
+        ot_l = bool(cs.leftBlinker) or (moving and lcd == "left")
+        ot_r = bool(cs.rightBlinker) or (moving and lcd == "right")
+        ot_floor = overtake_floor(lead_plan, v_ego, ot_l, ot_r,
+                                  bool(cs.leftBlindspot), bool(cs.rightBlindspot), changing=moving and lcd == "left")
       except Exception:
         ot_floor = None
       if ot_floor is not None:

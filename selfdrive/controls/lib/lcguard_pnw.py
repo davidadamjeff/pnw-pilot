@@ -106,9 +106,13 @@ class LaneChangeLeadGuard:
                       l2 if a2 is None else _LeadView(l2, a2))
 
 
+OT_LC_T = 3.0             # s, otlc-se: moving over takes about this long; a car we reach later than that is left behind
+
+
 def overtake_floor(lead, v_ego: float, blinker_left: bool, blinker_right: bool,
-                   blocked_left: bool, blocked_right: bool) -> float | None:
-  """Braking floor (m/s^2, negative) while signalling to pass a slower lead, or None."""
+                   blocked_left: bool, blocked_right: bool, changing: bool = False) -> float | None:
+  """Braking floor (m/s^2, negative) while signalling to pass a slower lead, or None.
+  changing: the lane change is under way in the signalled direction (blinker may already be off)."""
   if blinker_left == blinker_right:                      # none, or hazards
     return None
   if (blinker_left and blocked_left) or (blinker_right and blocked_right):
@@ -125,6 +129,10 @@ def overtake_floor(lead, v_ego: float, blinker_left: bool, blinker_right: bool,
   if room < OT_MIN_ROOM:
     return None
   closing = max(v_ego - vl, 0.0)
+  # otlc-se (A7 16:47:22): while moving out past a truck 78 m ahead (130 vs 96 km/h) the planner braked -1.0 for it
+  # right after the lift-off gas: brake-gas-brake. We are out of its lane before we would reach it -> mildest only.
+  if changing and closing > 0.0 and room / closing >= OT_LC_T:
+    return -OT_BASE
   return -max(OT_BASE, OT_K * closing * closing / (2.0 * room))
 
 

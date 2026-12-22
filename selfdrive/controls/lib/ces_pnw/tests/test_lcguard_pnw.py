@@ -80,3 +80,12 @@ def test_overtake_floor():
   assert overtake_floor(l, 12.0, True, False, False, False) is None
   assert overtake_floor(lead(d=80.0, vl=36.0, al=0.0), 35.0, True, False, False, False) == -OT_BASE
   assert overtake_floor(None, 35.0, True, False, False, False) is None
+
+
+def test_otlc_no_braking_for_the_truck_being_left():
+  l = lead(d=78.0, vl=26.7, al=-0.2)                          # A7 16:47:22: 133 km/h, truck 96 km/h at 78 m
+  assert overtake_floor(l, 36.9, True, False, False, False) < -1.0               # blinker only: may brake -1.3
+  assert overtake_floor(l, 36.9, True, False, False, False, changing=True) == -0.15
+  near = lead(d=35.0, vl=26.7, al=-0.2)                        # reached within the change: normal floor
+  assert overtake_floor(near, 36.9, True, False, False, False, changing=True) < -0.15
+  assert overtake_floor(l, 36.9, False, False, False, False, changing=True) is None  # no direction: nothing
