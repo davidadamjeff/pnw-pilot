@@ -771,3 +771,20 @@ def test_sideradar_lane_change_matches_the_target_lane():
 
 def test_cutin2_risk_means_no_gas():
   assert PnwVehicle.side_radar_cap({"t": 1.0, "cut": None, "lc": None, "risk": [30.0, 30.0]}, 35.0, None, 1.0) == 0.0
+
+
+def test_lcboost_gas_before_moving_out_left():
+  f = PnwVehicle.side_radar_boost
+  now = 5.0
+  far = FakeLead(d_rel=60.0, v_lead_k=27.0, a_lead_k=0.0)                       # own-lane truck 60 m, 97 km/h
+  a = f({"t": now, "dir": "left", "lcc": 0}, 27.0, 36.0, far, now)              # empty left lane, set 130
+  assert a is not None and 0.2 <= a <= 0.6
+  assert 0.2 <= f({"t": now, "dir": "left", "lc": [50.0, 33.0, 0]}, 27.0, 36.0, None, now) <= 0.6   # faster car
+  assert f({"t": now, "dir": "left", "lc": [50.0, 26.0, 0]}, 27.0, 36.0, None, now) is None          # slower car
+  assert f({"t": now, "dir": "right", "lcc": 0}, 27.0, 36.0, None, now) is None                       # right: never
+  assert f({"t": now, "dir": "left", "lcc": 2}, 27.0, 36.0, None, now) is None                        # already over
+  close = FakeLead(d_rel=25.0, v_lead_k=26.0, a_lead_k=0.0)                     # 0.9 s behind: no gas
+  assert f({"t": now, "dir": "left", "lcc": 0}, 27.0, 36.0, close, now) is None
+  braking = FakeLead(d_rel=60.0, v_lead_k=27.0, a_lead_k=-1.0)
+  assert f({"t": now, "dir": "left", "lcc": 0}, 27.0, 36.0, braking, now) is None
+  assert f({"t": now, "dir": "left", "lcc": 0}, 35.8, 36.0, None, now) is None   # at set speed already

@@ -56,6 +56,7 @@ _SR_STALE_S = 0.5                    # sideradar-se: SideRadar older than this i
 _SR_MIN_V = 8.0                      # m/s, same as the radard side log
 _SR_GAP_MIN = 3.0                    # m
 _SR_CUT_COAST = 0.15                 # m/s^2, at least this much lift-off for a car drifting in
+_LCB_MIN, _LCB_MAX = 0.2, 0.6        # m/s^2, lcboost-se: gas before moving out left
 _SR_LC_START_DECEL = 0.3             # m/s^2, lcstage-se: lift-off only while moving over into the new lane
 _SR_MAX_DECEL = 1.0                  # m/s^2, never more than this from the side radar (the MPC brakes if needed)
 _XTRA_STOP_SHIFT = 3.0               # m, flow-se: the MPC stops 6 - 3 = 3 m behind (driver: 1.5..4.7 m)
@@ -1222,6 +1223,38 @@ class PnwVehicle:
           caps.append(-min(need, lim) if need > 0.05 else 0.0)
       return min(caps) if caps else None
     except (TypeError, ValueError, IndexError):
+      return None
+
+  @staticmethod
+  def side_radar_boost(info, v_ego: float, v_cruise: float, lead, now: float) -> float | None:
+    """lcboost-se: gentle gas (m/s^2, > 0) before/while moving out LEFT when the left lane is empty within 70 m or
+    its nearest car ahead is faster, toward min(its speed, set speed). Only with a calm, not-close own-lane lead
+    (>= 1.2 s, not braking) that we would still be >= 0.8 s behind after 3 s of it. None otherwise."""
+    try:
+      if not isinstance(info, dict) or now - float(info.get("t", -1e9)) > _SR_STALE_S or v_ego < _SR_MIN_V:
+        return None
+      if info.get("dir") != "left":
+        return None
+      lc, lcc = info.get("lc"), info.get("lcc")
+      if lc:
+        stage, vt = int(lc[2]) if len(lc) > 2 else 2, min(float(lc[1]), float(v_cruise))
+      elif lcc is not None:
+        stage, vt = int(lcc), float(v_cruise)
+      else:
+        return None
+      if stage > 1 or vt < v_ego + 0.5:
+        return None
+      a = min(max((vt - v_ego) / 4.0, _LCB_MIN), _LCB_MAX)
+      if lead is not None and bool(lead.status):
+        d, vl, al = float(lead.dRel), float(lead.vLeadK), float(lead.aLeadK)
+        if d < 1.2 * v_ego + 3.0 or al < -0.5:
+          return None
+        t = 3.0
+        gap = d + (vl - v_ego) * t - 0.5 * a * t * t
+        if gap < 0.8 * (v_ego + a * t) + 3.0:
+          return None
+      return a
+    except (TypeError, ValueError, IndexError, AttributeError):
       return None
 
   @staticmethod

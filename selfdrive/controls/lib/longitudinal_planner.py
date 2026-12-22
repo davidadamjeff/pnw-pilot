@@ -246,6 +246,16 @@ class LongitudinalPlanner:
           accel_clip[1] = min(accel_clip[1], self.side_cap)
     except Exception:
       self.side_cap = None
+    # lcboost-se: left lane change into an empty / faster lane -> gentle gas already before moving out
+    self.side_boost = None
+    try:
+      if self._side_on and not sm['carState'].gasPressed:
+        self.side_boost = self.veh.side_radar_boost(self._side_mem.get("SideRadar"), v_ego, v_cruise,
+                                                    sm['radarState'].leadOne, time.monotonic())
+        if self.side_boost is not None:
+          accel_clip[1] = max(accel_clip[1], self.side_boost)
+    except Exception:
+      self.side_boost = None
 
     if reset_state:
       self.v_desired_filter.x = v_ego
@@ -378,6 +388,8 @@ class LongitudinalPlanner:
         ot_floor = None
       if ot_floor is not None:
         output_a_target_mpc = max(output_a_target_mpc, ot_floor)
+    if getattr(self, "side_boost", None) is not None:              # lcboost-se
+      output_a_target_mpc = max(output_a_target_mpc, self.side_boost)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 

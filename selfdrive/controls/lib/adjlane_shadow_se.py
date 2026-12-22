@@ -168,13 +168,17 @@ class AdjLaneShadow:
     self.last_lead_id = lead_id
 
     # sideradar-se live state for the planner
-    live_lc = None
+    live_lc, live_lcc = None, None
     if lc_state in ("pre", "start", "finish") and lc_dir in ("left", "right"):   # whole change: keep tracking it
+      stage = {"pre": 0, "start": 1, "finish": 2}[lc_state]
       near = [c for c in lanes[lc_dir] if c[0] <= LIVE_LC_D_MAX]
       if near:
         c = min(near)
-        live_lc = (c[0], c[1], {"pre": 0, "start": 1, "finish": 2}[lc_state])
-    self.live = {"cut": live_cut, "lc": live_lc, "risk": live_risk}
+        live_lc = (c[0], c[1], stage)
+      elif self.lane_bounds(lines, probs, 40.0) is not None:
+        live_lcc = stage                               # lcboost-se: target lane seen and empty within 70 m
+    self.live = {"cut": live_cut, "lc": live_lc, "risk": live_risk, "lcc": live_lcc,
+                 "dir": lc_dir if lc_state in ("pre", "start", "finish") else None}
 
     # lane change: the target lane's nearest car ahead
     if lc_state in ("pre", "start") and lc_dir in ("left", "right") and t - self.last_lc_t >= LC_PERIOD_S:
