@@ -204,7 +204,14 @@ class LongitudinalPlanner:
     # accel_clip[0] is untouched. Lightning-only — the Tesla path returns +inf (min leaves it unchanged).
     accel_clip[1] = min(accel_clip[1], self.veh.gentle_launch_accel(v_ego))
     # nochase-se: no hard gas toward a close lead; no gas at all while that lead is slowing down.
-    chase_cap = self.veh.chase_accel_cap(sm['radarState'].leadOne if sm.alive['radarState'] else None, v_ego,
+    # farlead-se: don't believe a closing speed the distance contradicts for a lead > 70 m (chase cap + MPC).
+    if not hasattr(self, "far_lead"):
+      self.far_lead = FarLeadFilter()
+    try:
+      rs_far = self.far_lead.update(sm['radarState'], v_ego, self.dt)
+    except Exception:
+      rs_far = sm['radarState']
+    chase_cap = self.veh.chase_accel_cap(rs_far.leadOne if sm.alive['radarState'] else None, v_ego,
                                          getattr(self, "_t_follow_used", 1.45))
     if chase_cap is not None:
       accel_clip[1] = min(accel_clip[1], chase_cap)
@@ -278,16 +285,9 @@ class LongitudinalPlanner:
     if not hasattr(self, "lc_guard"):
       self.lc_guard = LaneChangeLeadGuard()
     try:
-      radar_plan = self.lc_guard.update(sm['radarState'], lane_changing, v_ego, self.dt)
+      radar_plan = self.lc_guard.update(rs_far, lane_changing, v_ego, self.dt)
     except Exception:
-      radar_plan = sm['radarState']
-    # farlead-se: don't brake for a far (> 70 m) lead whose distance says it is not closing.
-    if not hasattr(self, "far_lead"):
-      self.far_lead = FarLeadFilter()
-    try:
-      radar_plan = self.far_lead.update(radar_plan, v_ego, self.dt)
-    except Exception:
-      pass
+      radar_plan = rs_far
     lead_plan = radar_plan.leadOne if sm.alive['radarState'] else None
     lc_t = self.veh.lane_change_t_follow(
       lane_changing,

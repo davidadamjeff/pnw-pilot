@@ -77,12 +77,16 @@ _LCM_STOP_DISTANCE = 6.0             # m, long_mpc STOP_DISTANCE (kept local: no
 # "lead speeds up -> we accelerate up to 1.4 m/s^2 -> lead slows -> we brake" within 8 s. With a lead
 # within _CHASE_GAP_S, positive accel is capped at _CHASE_MAX_ACCEL, and at 0 (no gas) while the lead
 # is slowing or slower than us. The planner's accel_clip slew (1 m/s^3) keeps the cap change smooth.
-_CHASE_GAP_S = 3.5                   # s, only leads this close (time gap) are considered
+_CHASE_GAP_S = 3.5                   # s, only leads this close (time gap) are considered for easing off
+_CHASE_GAS_GAP_S = 2.5               # s, catchup-se: the gas cap only within this gap (3.5 s = 126 m at 130 km/h
+                                     # held catch-up gas at 0.2 behind far cars, 2026-12-22)
 _CHASE_MAX_ACCEL = 0.8               # m/s^2, gas cap while following a steady/faster lead
 _CHASE_MIN_V = 5.0                   # m/s, below this (stop-and-go launch) only the "slowing" cap applies
 _CHASE_SLOW_ALEAD = -0.3             # m/s^2, lead decel that counts as "slowing"
 _CHASE_SLOW_VREL = 1.0               # m/s, lead this much slower than us counts as "slowing"
 _CHASE_CLOSE_ACCEL = 0.2             # m/s^2, gas cap when only closing a gap to a lead no faster than us
+_CHASE_NEAR_GAP_S = 1.8              # s, catchup-se: at/below this gap the close cap applies in full
+_CHASE_FAR_ACCEL = 0.6               # m/s^2, catchup-se: cap at the edge of the chase range
 _CHASE_CLOSING_LOOKAHEAD_S = 6.0     # s, extra range = closing speed * this (138 vs 110 km/h -> +47 m)
 
 # softapproach-se: don't brake much harder than the approach needs. 2026-12-21 (138 km/h onto a car
@@ -1088,11 +1092,17 @@ class PnwVehicle:
       if closing > 0.0 and room > _SOFT_MIN_ROOM and math.isfinite(room):
         return -min(closing * closing / (2.0 * room), 1.0)
       return 0.0
-    if v < _CHASE_MIN_V:
+    if v < _CHASE_MIN_V or d > _CHASE_GAS_GAP_S * max(v, 1.0):
       return None
     # lead no faster than us: we're only closing a gap -> do it gently (2026-12-21: crept from 72 m to
     # 37 m at 0.35 m/s^2 behind a same-speed lead, then had to brake when it eased off).
-    return _CHASE_CLOSE_ACCEL if vl <= v + 0.5 else _CHASE_MAX_ACCEL
+    if vl > v + 0.5:
+      return _CHASE_MAX_ACCEL
+    # catchup-se (2026-12-22): the 0.2 cap is for the last part of closing a gap; further back (1.8 -> 2.5 s)
+    # it opens up to _CHASE_FAR_ACCEL so catching up a car far ahead does not take forever.
+    gap = d / max(v, 1.0)
+    k = min(max((gap - _CHASE_NEAR_GAP_S) / (_CHASE_GAS_GAP_S - _CHASE_NEAR_GAP_S), 0.0), 1.0)
+    return _CHASE_CLOSE_ACCEL + k * (_CHASE_FAR_ACCEL - _CHASE_CLOSE_ACCEL)
 
   def soft_approach_floor(self, lead, v_ego: float, t_follow: float) -> float | None:
     """softapproach-se: lowest accel (m/s^2, negative) allowed for LEAD-induced MPC braking, or None.

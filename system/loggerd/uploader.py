@@ -330,6 +330,27 @@ def effective_metered(network_type: int, metered: bool, at_home: bool) -> bool:
   return metered and not (at_home and network_type in PASS2_NETWORK_TYPES)
 
 
+HA_COUNTRY_FILE = "/data/pnw/haupload/country.json"   # hotspotabroad-se: written by hauploadd (last known)
+
+
+def hotspot_abroad(params) -> bool:
+  """On the iPhone hotspot, not known to be in Sweden, and HaUploadAbroad off. Never raises."""
+  try:
+    if params.get_bool("HaUploadAbroad"):
+      return False
+    import ipaddress
+    ip = _get_local_ip()
+    if not ip or ipaddress.ip_address(ip) not in ipaddress.ip_network("172.20.10.0/28"):
+      return False
+    try:
+      with open(HA_COUNTRY_FILE) as f:
+        return json.load(f).get("sweden") is not True
+    except (OSError, ValueError, AttributeError):
+      return True
+  except Exception:
+    return False
+
+
 def pass1_allowed(network_type: int, metered: bool, at_home: bool) -> bool:
   # uploadgate2pnw (driver spec 2026-07-13): METERED -> no drive-FILE uploads at all, not even the
   # small pass-1 files (stock uploads them throttled on metered; the driver wants zero metered file
@@ -1168,6 +1189,10 @@ def main(exit_event: threading.Event | None = None) -> None:
     # connect2xnor: honor force_wifi (test/debug) for the raw value too.
     network_type_raw = int(NetworkType.wifi) if force_wifi else sm['deviceState'].networkType.raw
     metered = sm['deviceState'].networkMetered
+    # hotspotabroad-se: the phone hotspot outside Sweden costs real money (50 GB abroad) -> metered, same rule
+    # as the Home Assistant uploader (HaUploadAbroad off = hotspot only in Sweden).
+    if not metered and hotspot_abroad(params):
+      metered = True
 
     # uploadgate3pnw: pass 1 consults at_home too now, so it needs its OWN read here. Pass 2 keeps a
     # separate read BELOW, after pass 1 has run -- deliberately, and NOT hoisted up to share this one.

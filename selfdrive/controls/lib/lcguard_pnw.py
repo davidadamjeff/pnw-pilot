@@ -149,6 +149,7 @@ class _SpeedView:
   def __init__(self, lead, v_lead: float, v_ego: float) -> None:
     self._lead = lead
     self.vLead = v_lead
+    self.vLeadK = v_lead
     self.vRel = v_lead - v_ego
 
   def __getattr__(self, name):
@@ -199,3 +200,4 @@ class FarLeadFilter:
       return radar_state
     self.active = True
     return _RadarView(radar_state, _SpeedView(lead, v_ego - use, v_ego), radar_state.leadTwo)
+
