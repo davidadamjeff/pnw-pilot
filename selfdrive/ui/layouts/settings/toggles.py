@@ -100,7 +100,7 @@ DESCRIPTIONS = {
   "DisableVtsc": tr_noop(
     "Turn OFF the curve slowdown (Vision Turn Speed Control) while keeping CES Mode's automatic Chill/Experimental " +
     "switching. With this ON, openpilot no longer slows down by itself before curves -- you brake for curves " +
-    "yourself. The curve slowdown only ever runs while CES Mode is Light or Standard."
+    "yourself. The curve slowdown now also runs with CES Mode Off (then with its own gentle tune)."
   ),
   "VtscMapCurves": tr_noop(
     "Let the curve slowdown also use curves from the map (OpenStreetMap), so it can brake earlier for curves the " +

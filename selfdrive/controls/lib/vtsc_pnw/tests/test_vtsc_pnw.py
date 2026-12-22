@@ -296,8 +296,8 @@ def test_state_machine_disabled_is_neutral():
   from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCController
   cp = types.SimpleNamespace(openpilotLongitudinalControl=True)
   # cesmodehold2pnw: as in _make_ctrl() -- say "CES off" with a readable CESMode instead of leaning on a raising read
-  c = VTSCController(cp, params=types.SimpleNamespace(get=lambda k, return_default=False: "0" if k == "CESMode" else None,
-                                                      get_bool=lambda k: False))  # CES off
+  c = VTSCController(cp, params=types.SimpleNamespace(get=lambda k, return_default=False: {"CESMode": "0", "DisableVtsc": "1"}.get(k),
+                                                      get_bool=lambda k: False))  # curvealways-se: off = DisableVtsc
   c.mem_params = None
   c._last_t = time.monotonic() - 0.05
   out = c.cap({'modelV2': _fake_model(TERW_KAPPA, 50.0, 28.0)}, V70, 28.0)
@@ -859,3 +859,15 @@ def test_mixed_spacing_recovers_a_dense_curve_after_a_huge_gap():
     k, _d, _v, n, _a = polyline_curvature(far + dense, LAT0, LON0, 100000.0, a_lat=2.5)
     assert n > 0, "the dense section must still be measured"
     assert 1.0 / k == pytest.approx(200.0, rel=0.25)
+
+
+def test_curvealways_runs_with_ces_off_on_its_own_tune():
+  """curvealways-se: CES Off no longer disables the curve slowdown; it uses SE_PROFILE then."""
+  from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCController
+  cp = types.SimpleNamespace(openpilotLongitudinalControl=True)
+  c = VTSCController(cp, params=types.SimpleNamespace(get=lambda k, return_default=False: "0" if k == "CESMode" else None,
+                                                      get_bool=lambda k: False))
+  c.mem_params = None
+  c._last_t = time.monotonic() - 0.05
+  c.cap({'modelV2': _fake_model(TERW_KAPPA, 50.0, 28.0)}, V70, 28.0)
+  assert c.msg["enabled"] and c.tune == C.SE_PROFILE

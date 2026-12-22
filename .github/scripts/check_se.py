@@ -52,6 +52,7 @@ MARKERS = {
   "selfdrive/controls/radard.py": ["_V_PRE_TAU", "self.v_pre.update(v_lead)"],
   "selfdrive/controls/controlsd.py": ["self.lc_lateral.update(", "self.lean_steer.update(", "self._uss_lean("],
   "selfdrive/car/card.py": ["self._uss_step(can_list, CS)"],
+  "selfdrive/controls/lib/vtsc_pnw/vtsc_controller.py": ["self._enabled = self._long_ok and not vtsc_off", "C.SE_PROFILE"],
   "selfdrive/controls/lib/lcguard_pnw.py": ["class LaneChangeLeadGuard", "def overtake_floor"],
   "selfdrive/controls/lib/uss_pnw.py": ["class UltrasonicSides", "class LeanAway", "class LeanSteer"],
   "selfdrive/controls/lib/longitudinal_planner.py": ["self.lc_guard.update(", "overtake_floor(lead_plan", "self.mpc.update(radar_plan", "XtraFollow", "xtra=xtra", "lane_change_t_follow(", "chase_accel_cap(", "soft_approach_floor(", "lane_change_roll_floor(", "match_speed_floor("],

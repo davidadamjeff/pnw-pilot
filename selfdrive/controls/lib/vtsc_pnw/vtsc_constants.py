@@ -181,6 +181,9 @@ MAP_SPEED_SCALE   = 1.8   # >1 = carry more speed through map curves (less conse
 # Only ever makes VTSC GENTLER (still decel-limited, still floored, still <= v_cruise) — safe.
 DEFAULT_PROFILE = dict(A_LAT_TARGET=A_LAT_TARGET, A_DECEL=A_DECEL, A_DECEL_MAX=A_DECEL_MAX, A_RELAX=A_RELAX)
 GENTLE_PROFILE  = dict(A_LAT_TARGET=2.5, A_DECEL=1.0, A_DECEL_MAX=1.5, A_RELAX=0.6)  # A_LAT tracks DEFAULT (->2.5, 2026-07-01)
+# curvealways-se: the tune used when CES Mode is Off (curve slowdown on its own). A bit more margin than
+# Dirk's 2.5 (country roads, family car); gentle bleed-off, firm enough to make a sharp map curve.
+SE_PROFILE      = dict(A_LAT_TARGET=2.2, A_DECEL=1.0, A_DECEL_MAX=2.5, A_RELAX=1.0)
 
 # light-ces-gentle: which profile is used is USER-SELECTED via CESMode (1=Light->GENTLE,
 # 2=Standard->DEFAULT) in vtsc_controller.py, on ANY car — no car/fingerprint gating.

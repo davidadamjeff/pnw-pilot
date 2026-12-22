@@ -174,8 +174,13 @@ class VTSCController:
           vtsc_off = self.params.get("DisableVtsc") in (True, b"1", "1")
         except Exception:
           vtsc_off = False
-        self._enabled = self._long_ok and CES.ces_enabled(self._mode) and not vtsc_off
-        self.tune = dict(C.GENTLE_PROFILE) if CES.ces_is_gentle(self._mode) else dict(C.DEFAULT_PROFILE)
+        # curvealways-se: the curve slowdown no longer needs CES -- it runs whenever op-long is on and the driver
+        # has not disabled it. With CES Off it uses SE_PROFILE (no Chill/Experimental switching involved).
+        self._enabled = self._long_ok and not vtsc_off
+        if not CES.ces_enabled(self._mode):
+          self.tune = dict(C.SE_PROFILE)
+        else:
+          self.tune = dict(C.GENTLE_PROFILE) if CES.ces_is_gentle(self._mode) else dict(C.DEFAULT_PROFILE)
         # ces-i90-2pnw (MTSC): fold map curves only when VTSC is enabled AND opted-in via the param
         self._map_curves = self._enabled and bool(self.params.get_bool("VtscMapCurves"))
         if self._map_curves:

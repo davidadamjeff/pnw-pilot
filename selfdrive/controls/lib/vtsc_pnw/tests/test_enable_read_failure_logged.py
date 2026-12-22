@@ -29,6 +29,9 @@ class _Params:
     self.mode, self.curves = mode, curves
 
   def get(self, k, return_default=False):
+    # curvealways-se: VTSC no longer follows CESMode; "mode 0" in these tests means the driver's DisableVtsc.
+    if k == "DisableVtsc":
+      return "1" if self.mode(_t()) == 0 else None
     return str(self.mode(_t())) if k == "CESMode" else None
 
   def get_bool(self, k):
