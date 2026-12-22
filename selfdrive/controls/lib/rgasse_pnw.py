@@ -19,7 +19,7 @@ AUTO_S = 6.0                # s: the suggestion applies by itself after this, if
 OFFSET_M = 0.60             # m to the side (default step)
 STEPS = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]   # m, the driver's +/- steps (saved in RgOffset)
 LINE_MARGIN = -0.15         # m between the body and the lane line: negative = may cross it by up to 15 cm
-SIDE_MIN = 0.6              # m: never move closer than this to anything the ultrasonics see on that side
+SIDE_MIN = 0.3              # m: never move closer than this to anything the ultrasonics see on that side
 RATE_IN = 0.10              # m/s
 RATE_OUT = 0.10             # m/s
 LANE_ROOM = 2.5             # m between our lane line and the road edge = there is a lane on that side

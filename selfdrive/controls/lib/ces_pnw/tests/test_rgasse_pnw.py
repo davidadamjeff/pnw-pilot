@@ -94,5 +94,5 @@ def test_stops_moving_out_near_an_object_on_that_side():
   t, _ = drive(rg, 11.0, 0.0)
   t, _ = drive(rg, 6.0, t)                            # suggestion applies: right
   t, off = drive(rg, 2.0, t)
-  t, off2 = drive(rg, 5.0, t, sd=(5.0, 0.5))
+  t, off2 = drive(rg, 5.0, t, sd=(5.0, 0.25))
   assert abs(off2 - off) < 1e-6                       # held, not further out

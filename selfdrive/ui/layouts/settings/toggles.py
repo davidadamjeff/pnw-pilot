@@ -206,7 +206,7 @@ DESCRIPTIONS = {
     "In a standing queue on a road with several lanes, show Rettungsgasse buttons (left / right / off). " +
     "It suggests the side by the German rule (leftmost lane left, all others right) and applies it after 6 s " +
     "if you do not tap. The car then moves to that side (60 cm to start; - and + on the screen change it in 10 cm steps, 30-100 cm, " +
-    "kept for next time; at most 15 cm over the lane line, and it stops 60 cm from anything the parking sensors see) " +
+    "kept for next time; at most 15 cm over the lane line, and it stops 30 cm from anything the parking sensors see) " +
     "and glides back above 40 km/h."
   ),
   "UltrasonicAssist": tr_noop(
