@@ -396,13 +396,32 @@ class RadarD:
         path = (list(pos.x), list(pos.y))
       except Exception:
         path = None
-      self.radar_state.leadOne = get_lead(self.v_ego, self.ready, lead_tracks, leads_v3[0], model_v_ego,
-                                           self.lead_prob_filters[0].x, low_speed_override=True,
-                                           vision_filter=self.vision_lead_filters[0], path=path)
+      lead_one = get_lead(self.v_ego, self.ready, lead_tracks, leads_v3[0], model_v_ego,
+                          self.lead_prob_filters[0].x, low_speed_override=True,
+                          vision_filter=self.vision_lead_filters[0], path=path)
+      self.radar_state.leadOne = self._uss_front(lead_one)
       self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, lead_tracks, leads_v3[1], model_v_ego,
                                            self.lead_prob_filters[1].x, low_speed_override=False,
                                            vision_filter=self.vision_lead_filters[1])
     self._adjlane_shadow(sm, lead_tracks)
+
+  def _uss_front(self, lead: dict) -> dict:
+    """ussfront-se: radar -> front ultrasonic -> camera (see ussfront_se). Any error turns it off for the drive."""
+    if getattr(self, "_ussf_off", False):
+      return lead
+    try:
+      if not hasattr(self, "_ussf"):
+        from openpilot.selfdrive.controls.lib.ussfront_se import UssFrontLead
+        self._ussf = UssFrontLead()
+      was = self._ussf.active
+      out = self._ussf.update(lead, self.v_ego, self.lead_prob_filters[0].x)
+      if self._ussf.active != was:
+        cloudlog.info(f"ussfront {'on' if self._ussf.active else 'off'} d={out.get('dRel', -1):.2f} v={self.v_ego:.1f}")
+      return out
+    except Exception:
+      cloudlog.exception("ussfront failed, off for this drive")
+      self._ussf_off = True
+      return lead
 
   def _adjlane_shadow(self, sm, lead_tracks) -> None:
     """adjlane-se: shadow log of neighbour-lane radar objects (cut-in warning, lane-change target lane). File only,

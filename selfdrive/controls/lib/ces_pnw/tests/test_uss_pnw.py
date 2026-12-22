@@ -36,7 +36,7 @@ def test_sides_mapping_and_stale():
   s = UltrasonicSides()
   t = feed(s, [500, 180, 500, 500, 210], [500, 230, 500, 140, 500])
   d = s.sides(t)
-  assert d == {"lf": 1.8, "rf": 2.1, "lr": 1.4, "rr": 2.3}
+  assert d == {"lf": 1.8, "rf": 2.1, "lr": 1.4, "rr": 2.3, "fc": 5.0}
   assert s.sides(t + 0.6) is None
 
 

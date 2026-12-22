@@ -87,6 +87,7 @@ class UltrasonicSides:
       "rf": min(r(USS_FRONT, 3), r(USS_FRONT, 4)),
       "lr": min(r(USS_REAR, 3), r(USS_REAR, 4)),
       "rr": min(r(USS_REAR, 0), r(USS_REAR, 1)),
+      "fc": r(USS_FRONT, 2),                         # ussfront-se: front centre (agrees with the radar +-0.2 m)
     }
 
 
