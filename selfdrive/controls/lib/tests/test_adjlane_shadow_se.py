@@ -125,3 +125,19 @@ def test_lclock_lead_in_target_lane_is_not_flagged(tmp_path):
   for i in range(10):
     sh.update(i * 0.1, 38.0, [(1, 40.0, -3.6, 25.0, 0.0)], LINES, PROBS, (True, 40.0, 25.0, 1), "start", "right")
   assert sh.live["loff"] is None
+
+
+def test_lclock_left_is_the_same(tmp_path):
+  sh = AdjLaneShadow(str(tmp_path / "a.jsonl"))
+  seen = []
+  for i in range(40):
+    t = i * 0.1
+    s = min(t, 3.6)                                   # our offset to the LEFT
+    ys = [-5.4 + s, -1.8 + s, 1.8 + s, 5.4 + s] if s < 1.8 else [-9.0 + s, -5.4 + s, -1.8 + s, 1.8 + s]
+    lines = [(X, [y] * 33) for y in ys]
+    tracks = [(1, 40.0, (3.6 - s), 40.0, 0.0),        # A: left (target) lane
+              (2, 35.0, (7.2 - s), 41.0, 0.0)]        # B: two lanes left, taken as the MPC lead
+    sh.update(t, 34.0, tracks, lines, PROBS, (True, 35.0, 41.0, 2), "start", "left")
+    seen.append((sh.lc_crossed, sh.live["lc"], sh.live["loff"]))
+  assert seen[5][0] is False and seen[-1][0] is True
+  assert all(lc is not None and abs(lc[0] - 40.0) < 0.1 and loff == 35.0 for _, lc, loff in seen)
