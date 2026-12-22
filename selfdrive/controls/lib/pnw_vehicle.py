@@ -56,6 +56,7 @@ _SR_STALE_S = 0.5                    # sideradar-se: SideRadar older than this i
 _SR_MIN_V = 8.0                      # m/s, same as the radard side log
 _SR_GAP_MIN = 3.0                    # m
 _SR_CUT_COAST = 0.15                 # m/s^2, at least this much lift-off for a car drifting in
+_SR_LC_START_DECEL = 0.3             # m/s^2, lcstage-se: lift-off only while moving over into the new lane
 _SR_MAX_DECEL = 1.0                  # m/s^2, never more than this from the side radar (the MPC brakes if needed)
 _XTRA_STOP_SHIFT = 3.0               # m, flow-se: the MPC stops 6 - 3 = 3 m behind (driver: 1.5..4.7 m)
 
@@ -1210,10 +1211,15 @@ class PnwVehicle:
       lc = info.get("lc")
       if lc:
         d, vl = float(lc[0]), float(lc[1])
+        stage = int(lc[2]) if len(lc) > 2 else 2
         if vl < v_ego - 0.5:
           room = d - (_SR_GAP_MIN + 1.5 * vl)
           need = (v_ego - vl) ** 2 / (2.0 * max(room, 5.0))
-          caps.append(-min(need, _SR_MAX_DECEL) if need > 0.05 else 0.0)
+          # lcstage-se (driver 2026-12-22): never brake for the new lane while still in the old one, where traffic
+          # behind may come at 120. Blinker (pre): no gas only. Moving over (start): at most a lift-off
+          # (_SR_LC_START_DECEL). In the new lane (finish): match its speed (at most _SR_MAX_DECEL).
+          lim = (0.0, _SR_LC_START_DECEL, _SR_MAX_DECEL)[max(0, min(stage, 2))]
+          caps.append(-min(need, lim) if need > 0.05 else 0.0)
       return min(caps) if caps else None
     except (TypeError, ValueError, IndexError):
       return None

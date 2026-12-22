@@ -173,7 +173,7 @@ class AdjLaneShadow:
       near = [c for c in lanes[lc_dir] if c[0] <= LIVE_LC_D_MAX]
       if near:
         c = min(near)
-        live_lc = (c[0], c[1])
+        live_lc = (c[0], c[1], {"pre": 0, "start": 1, "finish": 2}[lc_state])
     self.live = {"cut": live_cut, "lc": live_lc, "risk": live_risk}
 
     # lane change: the target lane's nearest car ahead

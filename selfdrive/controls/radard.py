@@ -419,7 +419,7 @@ class RadarD:
     import time as _t
     self._side_mem.put_nonblocking("SideRadar", {"t": _t.monotonic(),
                                                  "cut": [round(x, 2) for x in live["cut"]] if live.get("cut") else None,
-                                                 "lc": [round(x, 2) for x in live["lc"]] if live.get("lc") else None,
+                                                 "lc": [round(float(x), 2) for x in live["lc"]] if live.get("lc") else None,
                                                  "risk": [round(x, 2) for x in live["risk"]] if live.get("risk") else None})
 
   def _uss_front(self, lead: dict) -> dict:

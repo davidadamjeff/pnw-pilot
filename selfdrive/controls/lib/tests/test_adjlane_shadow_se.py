@@ -70,7 +70,7 @@ def test_sideradar_live_state():
     s.update(t, 30.0, [(7, 30.0, -y_model, 26.0, 0.0)], lines, probs, (False, 0, 0, -1), "off", "none")
   assert s.live["cut"] is not None and abs(s.live["cut"][0] - 30.0) < 0.1
   s.update(t + 0.1, 30.0, [(9, 40.0, 3.6, 22.0, 0.0)], lines, probs, (False, 0, 0, -1), "start", "left")
-  assert s.live["lc"] == (40.0, 22.0)
+  assert s.live["lc"] == (40.0, 22.0, 1)
 
 
 def test_cutin2_bookmark_1508_earlier():

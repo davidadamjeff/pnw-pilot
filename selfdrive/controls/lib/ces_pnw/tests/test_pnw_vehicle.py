@@ -759,8 +759,12 @@ def test_sideradar_cut_in_lifts_off_early():
 def test_sideradar_lane_change_matches_the_target_lane():
   f = PnwVehicle.side_radar_cap
   now = 100.0
-  c = f({"t": now, "cut": None, "lc": [40.0, 22.0]}, 30.0, None, now)   # 108 -> 79 km/h lane, 40 m
+  c = f({"t": now, "cut": None, "lc": [40.0, 22.0, 2]}, 30.0, None, now)   # in the new lane: 108 -> 79 km/h, 40 m
   assert c is not None and -1.0 <= c < -0.3
+  # driver: 120 km/h -> right lane with a 90 km/h truck 50 m ahead: no braking in the old lane
+  assert f({"t": now, "cut": None, "lc": [50.0, 25.0, 0]}, 33.3, None, now) == 0.0    # blinker: no gas only
+  assert f({"t": now, "cut": None, "lc": [50.0, 25.0, 1]}, 33.3, None, now) == -0.3   # moving over: lift-off
+  assert f({"t": now, "cut": None, "lc": [50.0, 25.0, 2]}, 33.3, None, now) < -0.3    # in the new lane: match
   assert f({"t": now, "cut": None, "lc": [40.0, 33.0]}, 30.0, None, now) is None   # faster lane: free
   assert f({"t": now, "cut": None, "lc": [60.0, 29.0]}, 30.0, None, now) == 0.0     # a bit slower, far: no gas
 
