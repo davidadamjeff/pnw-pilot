@@ -334,7 +334,8 @@ class VTSCController:
       mv, md, sharp, mv_raw, floored = most_binding_map_curve(
         self._map_targets, self._cur_lat, self._cur_lon, v_ego, horizon_m, self.tune['A_DECEL'],
         C.APEX_FINISH_S, C.SHARP_CURVE_V, self.tune.get('MAP_SCALE', C.MAP_SPEED_SCALE), v_cruise_set, C.MAP_MIN_SLOWDOWN,
-        self._speed_limit if (self._is_freeway and self._speed_limit > 0.0) else 0.0)
+        self._speed_limit if (self._is_freeway and self._speed_limit > 0.0) else 0.0,
+        cur_bearing=self._cur_bearing if v_ego > 5.0 else None)   # behindmap-se
     except Exception as e:
       # foldlog2pnw (Rule 2): this was a bare `except Exception: return`, so a failure silently switched map-curve
       # anticipation off and left only the vision cap. The fallback is unchanged -- no map curve, vision's picture
@@ -377,6 +378,41 @@ class VTSCController:
     return k_apex, d_apex, v_curve, False
 
   def cap(self, sm, v_cruise: float, v_ego: float) -> float:
+    """curvelog-se wrapper: the cap, plus a small file log of what the map and the camera each wanted."""
+    out = self._cap(sm, v_cruise, v_ego)
+    try:
+      self._curve_log(v_cruise, v_ego, out)
+    except Exception:
+      pass
+    return out
+
+  def _curve_log(self, v_cruise: float, v_ego: float, out: float) -> None:
+    """curvelog-se (driver 2026-12-22): 2 Hz jsonl of the map and the camera curve targets SEPARATELY, only while
+    either asks for less than the set speed, so a wrong slowdown can be attributed afterwards. File only, capped."""
+    now = time.monotonic()
+    if now - getattr(self, "_cl_t", 0.0) < 0.5:
+      return
+    map_v, vis_v = float(self._tele_map_eff or 0.0), float(self._tele_vis_v or 0.0)
+    want = (0.0 < map_v < v_cruise - 1.0) or (0.0 < vis_v < v_cruise - 1.0) or out < v_cruise - 0.5
+    if not want:
+      return
+    self._cl_t = now
+    import json, os
+    path = "/data/pnw/vtsc_curves.jsonl"
+    try:
+      if os.path.getsize(path) > 5_000_000:
+        os.replace(path, path + ".1")
+    except OSError:
+      pass
+    rec = {"t": round(time.time(), 1), "v": round(v_ego, 2), "set": round(v_cruise, 2), "out": round(out, 2),
+           "map": round(map_v, 2), "map_d": round(float(self._tele_map_d or 0.0), 1),
+           "cam": round(vis_v, 2), "cam_d": round(float(self._tele_vis_d or 0.0), 1), "win": self._tele_curve_win,
+           "lat": None if self._cur_lat is None else round(self._cur_lat, 5),
+           "lon": None if self._cur_lon is None else round(self._cur_lon, 5), "brg": self._cur_bearing}
+    with open(path, "a") as f:
+      f.write(json.dumps(rec) + "\n")
+
+  def _cap(self, sm, v_cruise: float, v_ego: float) -> float:
     """Return the VTSC-capped cruise speed (m/s). v_cruise when disabled / no curve. Safe: <= v_cruise."""
     now = time.monotonic()
     self._read_enabled(now)
@@ -477,7 +513,8 @@ class VTSCController:
       # rate-limited log, with the exception type, is what keeps this from being silent.
       try:
         v_cruise = twisty_section_cap(self._map_targets, self._cur_lat, self._cur_lon,
-                                      v_cruise, v_ego, horizon_m, pitch)
+                                      v_cruise, v_ego, horizon_m, pitch,
+                                      cur_bearing=self._cur_bearing if v_ego > 5.0 else None)   # behindmap-se
       except Exception as e:
         self._twisty_err_n += 1
         if self._twisty_err_t is None or now - self._twisty_err_t >= TWISTY_ERR_LOG_S:

@@ -168,6 +168,22 @@ def _rel_bearing_deg(lat1, lon1, lat2, lon2, ref_deg) -> float:
   return abs((brg - ref_deg + 540.0) % 360.0 - 180.0)
 
 
+# behindmap-se (2026-12-22, E45 on-ramp at Padborg): mapd's MapTargetVelocities also holds points the car has already
+# passed. Ranked by distance alone, the ramp's R175 curve 15..122 m BEHIND the car stayed "the binding curve" on the
+# straight motorway (VTSC wanted 71 km/h at 93). Points more than BEHIND_DEG off the heading are skipped.
+BEHIND_DEG = 100.0
+BEHIND_MIN_D = 8.0
+
+
+def _behind(cur_lat, cur_lon, p, cur_bearing, d) -> bool:
+  if cur_bearing is None or d <= BEHIND_MIN_D:
+    return False
+  try:
+    return _rel_bearing_deg(cur_lat, cur_lon, p["latitude"], p["longitude"], float(cur_bearing)) > BEHIND_DEG
+  except (KeyError, TypeError, ValueError):
+    return False
+
+
 def required_decel(v_ego: float, v_target: float, dist: float) -> float:
   """Constant decel (m/s^2) needed to reach v_target by `dist` ahead. 0 if no slowing needed / dist<=0.
   Used to decide when REGEN alone won't make a sharp curve (-> allow last-resort firmer braking). Pure."""
@@ -370,7 +386,7 @@ def most_binding_map_curve(points, cur_lat, cur_lon, v_ego: float, horizon_m: fl
                            sharp_v: float = C.SHARP_CURVE_V, speed_scale: float = 1.0,
                            v_cruise_cap: float = float('inf'),
                            min_slowdown: float = C.MAP_MIN_SLOWDOWN,
-                           floor_limit: float = 0.0, floor_depth: float = C.MAP_FLOOR_DEPTH):
+                           floor_limit: float = 0.0, floor_depth: float = C.MAP_FLOOR_DEPTH, cur_bearing=None):
   """sharpcurve2pnw: scan pfeiferj map path points {latitude,longitude,velocity} within horizon_m and
   return (v_target, dist, is_sharp) of the curve whose decel-limited brake cap is the LOWEST right now
   — i.e. the one to start slowing for first. This is the distance-based lookahead: a far sharp curve
@@ -397,6 +413,8 @@ def most_binding_map_curve(points, cur_lat, cur_lon, v_ego: float, horizon_m: fl
     except (KeyError, TypeError, ValueError):
       continue
     if tv <= 0.0 or not (0.0 < d <= horizon_m):
+      continue
+    if _behind(cur_lat, cur_lon, p, cur_bearing, d):    # behindmap-se
       continue
     # sharpcurve2pnw iter2 (2026-07-08): TIERED scale — trust mapd on tight curves (raw target low),
     # override it on sweepers (raw target high, where mapd runs absurdly conservative). The shared
@@ -464,7 +482,7 @@ def most_binding_map_curve(points, cur_lat, cur_lon, v_ego: float, horizon_m: fl
 def twisty_section_cap(points, cur_lat, cur_lon, v_cruise: float, v_ego: float, horizon_m: float,
                        pitch=None, min_curves: int = C.TWISTY_MIN_CURVES,
                        slowdown: float = C.TWISTY_SLOWDOWN, min_factor: float = C.TWISTY_MIN_FACTOR,
-                       descent_pitch: float = C.TWISTY_DESCENT_PITCH) -> float:
+                       descent_pitch: float = C.TWISTY_DESCENT_PITCH, cur_bearing=None) -> float:
   """sharpcurve2pnw ("auto-lower the set on twisty descents"): trim the base cruise ONLY on a winding
   DOWNHILL — both (a) >= min_curves binding curves (target this far below cruise) within horizon_m AND
   (b) the road descending (pitch < descent_pitch rad). Holds a lower base cruise through the section so
@@ -482,7 +500,7 @@ def twisty_section_cap(points, cur_lat, cur_lon, v_cruise: float, v_ego: float, 
       tv = float(p["velocity"])
     except (KeyError, TypeError, ValueError):
       continue
-    if 0.0 < d <= horizon_m and 0.0 < tv < v_cruise - slowdown:
+    if 0.0 < d <= horizon_m and 0.0 < tv < v_cruise - slowdown and not _behind(cur_lat, cur_lon, p, cur_bearing, d):
       targets.append(tv)
   if len(targets) < min_curves:
     return v_cruise
