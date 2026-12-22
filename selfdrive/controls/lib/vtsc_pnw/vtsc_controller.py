@@ -433,38 +433,64 @@ class VTSCController:
     except Exception:
       pass
     try:
-      self._path_log(sm, v_cruise, v_ego)
+      self._path_log(sm, v_cruise, v_ego, out)
     except Exception:
       pass
     return out
 
-  def _path_log(self, sm, v_cruise: float, v_ego: float) -> None:
-    """pathmatch-se (driver 2026-12-22, SHADOW ONLY -- driving unchanged): while the map asks for a curve speed,
-    2 Hz jsonl of how far its points lie from the model's predicted (green) path; see path_match_se."""
-    map_v = float(self._tele_map_eff or 0.0)
-    if not (0.0 < map_v < v_cruise - 1.0) or not self._map_targets:
-      return
+  def _path_log(self, sm, v_cruise: float, v_ego: float, out: float) -> None:
+    """pathmatch-se / curveshadow-se (driver 2026-12-22, SHADOW ONLY -- driving unchanged). 2 Hz jsonl, while the
+    map or the camera asks for a curve speed or the car is in a curve (|lat acc| >= 1 m/s^2), engaged OR not:
+    * what the camera alone and the map alone want (target, distance, decel needed to make it);
+    * whether the map's curve lies on the model's predicted (green) path (path_match_se) -- "map, if right road";
+    * what actually happened: speed, accel, lateral accel, engaged, the driver's gas/brake/steer -- so the driver's
+      own curve driving (Dashcam or override) can be compared with both."""
     now = time.monotonic()
     if now - getattr(self, "_pl_t", 0.0) < 0.5:
       return
+    map_raw, map_eff = float(self._tele_map_raw or 0.0), float(self._tele_map_eff or 0.0)
+    cam_v, cam_d, map_d = float(self._tele_vis_v or 0.0), float(self._tele_vis_d or 0.0), float(self._tele_map_d or 0.0)
+    md = sm['modelV2']
+    try:
+      lat = v_ego * float(md.orientationRate.z[0])
+    except (AttributeError, IndexError, TypeError, ValueError):
+      lat = 0.0
+    map_wants = 0.0 < map_raw < v_cruise - 1.0
+    cam_wants = 0.0 < cam_v < v_cruise - 1.0
+    if not (map_wants or cam_wants or abs(lat) >= 1.0):
+      return
     self._pl_t = now
     from openpilot.selfdrive.controls.lib.vtsc_pnw.path_match_se import map_path_match
-    pos = sm['modelV2'].position
+    from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_pnw import required_decel
+    res = None
     age = 0.0 if self._gps_fix_ts is None else min(max(now - self._gps_fix_ts, 0.0), 2.0)
-    res = map_path_match(self._map_targets, self._cur_lat, self._cur_lon, self._cur_bearing, v_ego * age,
-                         list(pos.x), list(pos.y))
-    if res is None:
-      return
+    if map_wants and self._map_targets:
+      res = map_path_match(self._map_targets, self._cur_lat, self._cur_lon, self._cur_bearing, v_ego * age,
+                           list(md.position.x), list(md.position.y))
+    cs = sm['carState']
+    try:
+      en = bool(sm['selfdriveState'].enabled)
+    except Exception:
+      en = None
     import json, os
     path = "/data/pnw/vtsc_path.jsonl"
     try:
-      if os.path.getsize(path) > 3_000_000:
+      if os.path.getsize(path) > 4_000_000:
         os.replace(path, path + ".1")
     except OSError:
       pass
-    rec = {"t": round(time.time(), 1), "v": round(v_ego, 2), "set": round(v_cruise, 2), "map": round(map_v, 2),
-           "map_d": round(float(self._tele_map_d or 0.0), 1), "win": self._tele_curve_win, "age": round(age, 2),
-           "blink": bool(getattr(self, "_blinker", False)), **res}
+    rec = {"t": round(time.time(), 1), "v": round(v_ego, 2), "a": round(float(cs.aEgo), 2), "lat": round(lat, 2),
+           "set": round(v_cruise, 2), "out": round(out, 2), "en": en, "gas": bool(cs.gasPressed),
+           "brk": bool(cs.brakePressed), "steer": bool(cs.steeringPressed),
+           "blink": bool(getattr(self, "_blinker", False)), "win": self._tele_curve_win,
+           "cam": round(cam_v, 2), "cam_d": round(cam_d, 1),
+           "a_cam": round(required_decel(v_ego, cam_v, cam_d), 2) if cam_wants else 0.0,
+           "map": round(map_raw, 2), "map_eff": round(map_eff, 2), "map_d": round(map_d, 1),
+           "a_map": round(required_decel(v_ego, map_raw, map_d), 2) if map_wants else 0.0,
+           "lat_gps": None if self._cur_lat is None else round(self._cur_lat, 5),
+           "lon_gps": None if self._cur_lon is None else round(self._cur_lon, 5), "age": round(age, 2)}
+    if res is not None:
+      rec["path"] = res
     with open(path, "a") as f:
       f.write(json.dumps(rec) + "\n")
 
