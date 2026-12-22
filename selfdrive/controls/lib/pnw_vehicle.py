@@ -116,7 +116,7 @@ _SOFT_LEAD_HARD_BRAKE = -2.5         # m/s^2 filtered aLeadK: lead braking this 
 # normal gap; this only limits how hard it may brake for the lead to what keeps QS_GAP_MIN + QS_GAP_T * v to it,
 # assuming the lead keeps braking as now until it stops.
 _QS_V_MAX = 70.0 / 3.6               # m/s, queue / city speeds only
-_QS_GAP_MIN = 3.5                    # m, closest we accept to a stopped lead
+_QS_GAP_MIN = 2.0                    # m, closest we accept to a stopped lead (driver: 2 m is enough)
 _QS_GAP_T = 0.3                      # s, + this much time gap while moving
 _QS_K = 1.0
 _QS_MARGIN = 0.15                    # m/s^2
