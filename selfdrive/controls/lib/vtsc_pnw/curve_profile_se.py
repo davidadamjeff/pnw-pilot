@@ -9,9 +9,10 @@ from here, the speed allowed NOW because of point i is sqrt(v_i^2 + 2*B*d_i). Th
 curve the car is in right now. No states, so nothing to toggle: it falls ahead of the curve, stays through it and rises
 as the road straightens.
 
-The camera under-reads curves at a distance. 54 rlogs, real curves of 1.2-4 m/s^2, predicted/true curvature (median):
-0.93 at 1 s, 0.75-0.85 at 3 s, 0.51-0.67 at 5 s. SEEN corrects for part of that, and for less than measured beyond
-4 s, where noise would be amplified too.
+The camera under-reads far curves in town, not on the motorway. 501 rlogs of 2026-12-22, true/seen sideways accel when
+it sees 1.2-2.5 m/s^2 (median): 40-70 km/h 1.10 at 2 s, 1.20 at 4 s, 1.24 at 5 s; 70-100 km/h 1.00-1.02; above that
+0.95-1.05. (Measured the other way, seen/true for curves known to be real, it looks far worse, but correcting by that
+number brakes for curves that are not there.) SEEN corrects in town and fades out to nothing at SEEN_V[1].
 
 Pure: no params, no clock. Reduce-only, the caller clamps to the set speed."""
 import math
@@ -23,7 +24,8 @@ from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_pnw import LAT_PROFILE_V, LA
 B = 0.55                   # m/s^2, planned slowing before a curve (lift-off/regen; the driver starts ~4 s before)
 LEAD_S = 1.2               # s, be at the curve speed this long before the point (actuator + planner lag)
 SEEN_T = (0.0, 1.0, 2.0, 3.0, 4.0, 8.0)
-SEEN = (1.0, 0.93, 0.86, 0.78, 0.67, 0.62)
+SEEN = (1.0, 0.92, 0.90, 0.85, 0.78, 0.72)
+SEEN_V = (80.0 / 3.6, 120.0 / 3.6)
 CONFIRM_S = 0.25           # s, every tick this long must ask for the lower cap (one odd model frame does nothing)
 DROP = 1.5                 # m/s^2, fastest the cap falls when a curve is seen late
 RISE = 1.2                 # m/s^2, cap rise once the road is straight again
@@ -89,6 +91,7 @@ class CurveProfile:
         best, bind = w, (k, d, v, who)
 
     ve = max(v_ego, 3.0)
+    town = interp(v_ego, SEEN_V, (1.0, 0.0))
     moving_over = lane_change and v_ego > LC_MIN_V
     goes_on = max((k for k, d in zip(curvs, dists, strict=False)
                    if math.isfinite(k) and LC_NEAR_S * ve <= d <= LC_FAR_S * ve), default=0.0) if moving_over else 0.0
@@ -96,7 +99,7 @@ class CurveProfile:
       if not (math.isfinite(k) and math.isfinite(d)) or d > ve * C.LOOKAHEAD_MAX_S:
         continue
       if not moving_over:
-        k = k / interp(d / ve, SEEN_T, SEEN)
+        k = k / (1.0 - town * (1.0 - interp(d / ve, SEEN_T, SEEN)))
       elif d < LC_NEAR_S * ve:
         k = min(k, goes_on)
       v = curve_speed(k, scale)
@@ -134,7 +137,7 @@ class CurveProfile:
       self.cap = max(want, min(self.cap, v_ego + 0.3) - drop * dt)
     elif want > self.cap + BAND or want >= v_cruise:
       turning = self.lat >= TURNING_LAT
-      start = self.cap if turning else max(self.cap, min(v_ego, want))
+      start = max(self.cap, min(v_ego, want))
       self.cap = min(want, start + (RISE_CURVE if turning else RISE) * dt)
     self.cap = max(min(self.cap, v_cruise), min(C.V_MIN, v_cruise))
     self._free = self.cap >= v_cruise - 1e-6

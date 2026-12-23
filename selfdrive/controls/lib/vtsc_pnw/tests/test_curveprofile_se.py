@@ -113,6 +113,14 @@ def test_lane_change_on_a_gentle_motorway_bend_is_left_alone():
   assert caps[True] == v and caps[False] <= v
 
 
+def test_no_far_correction_on_the_motorway():
+  v, d = 35.0, [35.0 * t for t in TI]                 # 17:19 at 126 km/h: a steady 1.3 m/s^2 bend he drives through
+  p = CP.CurveProfile()
+  for _ in range(40):
+    cap = p.update(v, v, [1.3 / (v * v)] * 33, d, 0.0, 1.0, DT)
+  assert cap == v
+
+
 def test_map_point_slows_and_lets_go():
   h = _drive(27.8, 1e9, map_pt=lambda s: (0.01, 300.0 - s, 15.0) if s < 300.0 else None, camera=False)
   assert min(x[2] for x in h) < 17.0
