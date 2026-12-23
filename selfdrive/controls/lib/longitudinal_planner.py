@@ -15,12 +15,12 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import Longi
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import get_T_FOLLOW  # tightfollow2pnw v2
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan
-from openpilot.selfdrive.controls.lib.softfollow_se import SoftFollow
+from openpilot.selfdrive.controls.lib.softfollow_se import SoftFollow, cruise_brake
 from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCController  # vtsc
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller import SpeedAdjustController  # speedadjust2pnw
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle  # standstillsoft2pnw
 from openpilot.selfdrive.controls.lib.leadloss_pnw import LeadLossHoldShadow  # leadloss2pnw (shadow)
-from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, overtake_floor, FarLeadFilter, CalmFollow, RightLaneCoast  # lcguard-se, overtake-se, farlead-se, calmfollow-se, rightcoast-se
+from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, overtake_floor, FarLeadFilter, CalmFollow, RightLaneCoast, PassHold  # lcguard-se, overtake-se, farlead-se, calmfollow-se, rightcoast-se, passhold-se
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params  # xtra-se
@@ -87,6 +87,7 @@ class LongitudinalPlanner:
     self.allow_throttle = True
     self.soft_follow = (SoftFollow(), SoftFollow())   # softfollow-se: lead one, lead two
     self._sf_err_t = None
+    self.pass_hold = PassHold()   # passhold-se
     self.vtsc = VTSCController(CP)   # vtsc: curve speed control, default OFF (behavior-neutral)
     self.speedadjust = SpeedAdjustController(CP)   # speedadjust2pnw: limit-drop + police cruise cap, default OFF
     self.veh = PnwVehicle(CP)   # standstillsoft2pnw: Lightning gentle standstill-launch accel cap (Tesla -> inf)
@@ -367,7 +368,13 @@ class LongitudinalPlanner:
     output_a_target_mpc, output_should_stop_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
                                                                         action_t=action_t, vEgoStopping=self.CP.vEgoStopping)
     # softapproach-se: lead-induced MPC braking no harder than the approach needs (see pnw_vehicle).
-    if self.mpc.source in (LongitudinalPlanSource.lead0, LongitudinalPlanSource.lead1):
+    a_raw = float(output_a_target_mpc)
+    # The source only names the nearest obstacle now, not what is braked for: with a lead there the floors always apply, and
+    # what the cruise / curve speed needs is put back after them (cruise_brake).
+    lead_limits = self.mpc.source in (LongitudinalPlanSource.lead0, LongitudinalPlanSource.lead1)
+    if SOFT_FOLLOW_ON and lead_plan is not None and lead_plan.status:
+      lead_limits = True
+    if lead_limits:
       if SOFT_FOLLOW_ON:
         # softfollow-se: one rule for how softly we may brake behind a lead (replaces the three below + calmfollow)
         output_a_target_mpc = self._soft_follow(radar_plan, v_ego, float(output_a_target_mpc), v_cruise)
@@ -412,6 +419,10 @@ class LongitudinalPlanner:
           output_a_target_mpc = max(output_a_target_mpc, -0.3)
     except Exception:
       pass
+    if self._pass_hold(sm, radar_plan, v_ego) and SOFT_FOLLOW_ON:  # passhold-se: no speed dip before we are out
+      output_a_target_mpc = max(output_a_target_mpc, a_raw, 0.0)
+    if SOFT_FOLLOW_ON:
+      output_a_target_mpc = min(output_a_target_mpc, max(a_raw, cruise_brake(v_cruise, v_ego)))
     if getattr(self, "side_boost", None) is not None:              # lcboost-se
       output_a_target_mpc = max(output_a_target_mpc, self.side_boost)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
@@ -470,6 +481,17 @@ class LongitudinalPlanner:
         cloudlog.exception(f"softfollow failed ({type(e).__name__}) -- the MPC brakes alone")
         self._sf_err_t = time.monotonic()
       return a_mpc
+
+  def _pass_hold(self, sm, radar_plan, v_ego: float) -> bool:
+    try:
+      cs, meta = sm['carState'], sm['modelV2'].meta
+      moving = str(meta.laneChangeState) in ("laneChangeStarting", "laneChangeFinishing") and str(meta.laneChangeDirection) == "left"
+      raw = sm['radarState']
+      return sm.alive['radarState'] and self.pass_hold.update((radar_plan.leadOne, radar_plan.leadTwo), v_ego, bool(cs.leftBlinker),
+                                                              bool(cs.rightBlinker), bool(cs.leftBlindspot), moving, self.dt,
+                                                              raw=(raw.leadOne, raw.leadTwo))
+    except Exception:
+      return False
 
   def _sf_idle(self, radar_plan) -> None:
     try:

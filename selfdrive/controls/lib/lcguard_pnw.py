@@ -136,6 +136,52 @@ def overtake_floor(lead, v_ego: float, blinker_left: bool, blinker_right: bool,
   return -max(OT_BASE, OT_K * closing * closing / (2.0 * room))
 
 
+# passhold-se (driver 2026-12-23): "the speed must not dip before the car is out". Logs of 2026-12-22: 34 of 58 left lane
+# changes with openpilot dipped below -0.4 m/s^2, mostly 2-4 s in, for the car being left behind. While moving out left
+# the speed is held as long as the gap at the end of the move is still fine, whichever lane that lead is in.
+PH_OUT_S = 4.0            # s from the blinker until we are out of the lane
+PH_MIN_OUT_S = 1.5        # s, always looked ahead at least this far
+PH_GAP_T, PH_GAP_M = 0.5, 3.4   # s, m: the gap left when we are out
+PH_RAW_T = 2.0            # s: nearer than this the unfiltered lead must allow it too (lcguard hides a sudden brake)
+PH_LOST_S = 1.0           # s: a lead that was too close and drops out of sight is not forgotten at once
+PH_MAX_DECEL = 1.2        # m/s^2: and matching its speed from there must still be this easy (the change may be aborted)
+
+
+class PassHold:
+  """True while the speed may be held (no braking for the leads) because we are moving out to the left."""
+  def __init__(self) -> None:
+    self.t = 0.0
+    self.tight = 0.0
+
+  def update(self, leads, v_ego: float, blinker_left: bool, blinker_right: bool, blocked_left: bool, changing_left: bool,
+             dt: float, raw=()) -> bool:
+    out_s = max(PH_OUT_S - (self.t if changing_left else 0.0), PH_MIN_OUT_S)
+    clear = all(self._clear(lead, v_ego, out_s) for lead in leads)
+    clear = clear and all(self._clear(lead, v_ego, out_s) for lead in raw if lead.status and lead.dRel < PH_RAW_T * v_ego)
+    seen = any(getattr(lead, "status", False) for lead in leads)
+    self.tight = PH_LOST_S if not clear else 0.0 if seen else max(self.tight - dt, 0.0)
+    if not (blinker_left or changing_left) or blinker_right or not math.isfinite(v_ego) or v_ego < OT_MIN_V:
+      self.t = 0.0
+      return False
+    self.t = self.t + dt if changing_left else 0.0         # waiting with the blinker on: the whole move is still ahead
+    return not blocked_left and clear and self.tight <= 0.0
+
+  @staticmethod
+  def _clear(lead, v: float, t: float) -> bool:
+    try:
+      if lead is None or not bool(lead.status):
+        return True
+      d, vl, al = _f(lead.dRel), _f(lead.vLead), min(_f(lead.aLeadK), 0.0)
+    except (AttributeError, TypeError, ValueError):
+      return False
+    if not all(math.isfinite(x) for x in (d, vl, al)) or al < OT_LEAD_SLOWING:
+      return False
+    vl_end = max(vl + al * t, 0.0)
+    left = d + (0.5 * (vl + vl_end) - v) * t - PH_GAP_M
+    closing = max(v - vl_end, 0.0)
+    return left >= PH_GAP_T * v and closing * closing <= 2.0 * PH_MAX_DECEL * left
+
+
 # farlead-se (driver 2026-12-22): the camera-only lead speed is unreliable beyond ~70 m. Logs from the A7: right after
 # a lane change (and under a viaduct) a car 70-100 m ahead got vRel -15..-25 km/h while the distance to it was
 # GROWING, and the planner braked 0.3-0.9 m/s^2 for 2-3 s -- the driver answered with the throttle. For a far lead

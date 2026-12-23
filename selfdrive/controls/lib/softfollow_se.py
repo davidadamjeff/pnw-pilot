@@ -33,7 +33,7 @@ CRIT_T = 0.55                                     # s, + STOP_GAP: not planned b
 CRIT_KEEP = 0.9                                   # ... and when already below: keep this share of the gap we have
 RESTORE_A = 0.25                                  # m/s^2, to reopen a gap below least_gap when not closing
 SOFTEN = 0.8                                      # m/s^3, how fast braking is let go
-CRUISE_K, CRUISE_A = 0.8, -1.2                    # 1/s, m/s^2: braking toward the cruise / curve speed is not softened
+CRUISE_K, CRUISE_A = 1.5, -1.2                    # 1/s, m/s^2: braking toward the cruise / curve speed is not softened
 HORIZON, DT = 8.0, 0.2
 
 
@@ -44,6 +44,12 @@ def interp(x, xs, ys):
     if x <= xs[i]:
       return ys[i - 1] + (x - xs[i - 1]) / (xs[i] - xs[i - 1]) * (ys[i] - ys[i - 1])
   return ys[-1]
+
+
+def cruise_brake(v_cruise: float, v_ego: float) -> float:
+  """How much of the MPC's braking may be for the cruise / curve speed (m/s^2; > 0 below that speed)."""
+  a = CRUISE_K * (v_cruise - v_ego)
+  return max(a, CRUISE_A) if a < 0.0 else float('inf')
 
 
 def least_gap(v: float) -> float:
@@ -148,7 +154,7 @@ class SoftFollow:
       floor += (min(a_mpc, floor) - floor) * interp(need, NEED_FULL, (0.0, 1.0))
     if d < least_gap(v_ego) and v_ego > 8.0 and vl < v_ego + 1.0:
       floor = min(floor, -RESTORE_A)
-    floor = min(floor, max(CRUISE_K * (v_cruise - v_ego), CRUISE_A))
+    floor = min(floor, cruise_brake(v_cruise, v_ego))
     a = max(a_mpc, floor)
     if a > 0.0 and vl < v_ego + 1.0:                      # no gas we would have to brake away again
       a = min(a, max(0.0, GAS_K * (vl - v_ego) + GAS_G * (d - wanted) / max(v_ego, 5.0)))
