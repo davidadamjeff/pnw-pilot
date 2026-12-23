@@ -33,9 +33,11 @@ from openpilot.selfdrive.controls.lib.vtsc_pnw import vtsc_constants as C
 from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_pnw import (
   polyline_curvature,
   model_curve_state, brake_cap_for_apex, apply_limits,
+  curvatures_from_model,                                        # curveprofile-se
   most_binding_map_curve, twisty_section_cap, required_decel,   # sharpcurve2pnw
   apex_turn_direction,                                          # descentcurve2pnw
   v_safe_profile, rescale_curve_speed, LAT_PROFILE_REF)         # latprofile-se
+from openpilot.selfdrive.controls.lib.vtsc_pnw.curve_profile_se import CurveProfile, LC_HOLD_S, DROP as CURVE_PROFILE_DROP
 from openpilot.selfdrive.controls.lib.ces_pnw import ces_pnw_constants as CES
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle   # curveslow-lightning
 
@@ -43,6 +45,7 @@ from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle   # curveslo
 # this many seconds (cap() runs at 20 Hz), each counting the failures since the previous line.
 # foldlog2pnw: the map-curve fold (_fold_map_curve) logs on the same interval, with its own first-failure/count state.
 # rule2fixes2pnw: so does the apex turn-direction read (apex_turn_direction), again with its own state.
+CURVE_PROFILE_ON = True             # curveprofile-se: a speed profile over the whole path replaces the apex states below
 TWISTY_ERR_LOG_S = 60.0
 # rampskip-se: on a motorway, map curves slower than this (raw mapd target) are exit / junction ramps
 RAMP_SKIP_V = 70.0 / 3.6
@@ -105,6 +108,10 @@ class VTSCController:
     self._tele_map_raw = self._tele_map_eff = self._tele_map_d = 0.0
     self._tele_map_floored = False
     self._yaw_lat = 0.0                          # incurve-se
+    self._profile = CurveProfile()               # curveprofile-se
+    self._tele_prof = ""
+    self._moving_t = -1e9                        # last tick a lane change was under way
+    self._prof_err_t = None
     self._tele_incurve = False
     self._tele_vis_k = self._tele_vis_d = self._tele_vis_v = 0.0
     self._tele_curve_win = "none"
@@ -267,6 +274,7 @@ class VTSCController:
           self._enable_err_n = 0
 
   def _reset(self):
+    self._profile.reset()
     self._state = "idle"
     self._applied = None
     self._below = 0
@@ -496,7 +504,7 @@ class VTSCController:
     rec = {"t": round(time.time(), 1), "v": round(v_ego, 2), "a": round(float(cs.aEgo), 2), "lat": round(lat, 2),
            "set": round(v_cruise, 2), "out": round(out, 2), "en": en, "gas": bool(cs.gasPressed),
            "brk": bool(cs.brakePressed), "steer": bool(cs.steeringPressed),
-           "blink": bool(getattr(self, "_blinker", False)), "win": self._tele_curve_win, "inc": bool(getattr(self, "_tele_incurve", False)),
+           "blink": bool(getattr(self, "_blinker", False)), "win": self._tele_curve_win, "inc": bool(getattr(self, "_tele_incurve", False)), "prof": getattr(self, "_tele_prof", ""),
            "cam": round(cam_v, 2), "cam_d": round(cam_d, 1),
            "a_cam": round(required_decel(v_ego, cam_v, cam_d), 2) if cam_wants else 0.0,
            "map": round(map_raw, 2), "map_eff": round(map_eff, 2), "map_d": round(map_d, 1),
@@ -738,6 +746,16 @@ class VTSCController:
       self._applied = v_cruise
 
     # ---- state machine: brake before apex, hold when unsure, release+accelerate at apex ----
+    if CURVE_PROFILE_ON and not self.veh.lightning_curve_slow:   # curveprofile-se (the Lightning keeps its own tuning)
+      try:
+        capped = self._profile_cap(model, v_ego, v_cruise, k_apex, d_apex, v_curve, dt, now)
+        return self._finish_cap(capped, v_cruise, v_cruise_set, v_ego, k_apex, d_apex, v_curve, tta, now)
+      except Exception as e:                      # plannerd is not restarted: fall back to the apex states, and say so
+        self._tele_prof = "err"
+        if self._prof_err_t is None or now - self._prof_err_t >= TWISTY_ERR_LOG_S:
+          cloudlog.exception(f"VTSC: curve profile FAILED ({type(e).__name__}) -- using the apex states")
+          self._prof_err_t = now
+
     if self._state == "idle":
       target = v_cruise
       self._below = self._below + 1 if (has_curve and tta > C.HOLD_TTA_S) else 0
@@ -793,6 +811,41 @@ class VTSCController:
     self._applied = apply_limits(self._applied, target, v_cruise, dt, self._a_decel_max, self.tune['A_RELAX'])
     capped = min(v_cruise, self._applied)
 
+    return self._finish_cap(capped, v_cruise, v_cruise_set, v_ego, k_apex, d_apex, v_curve, tta, now)
+
+  def _profile_cap(self, model, v_ego, v_cruise, k_apex, d_apex, v_curve, dt, now) -> float:
+    """curveprofile-se: the camera path + the curve we are in + the map curve that won its checks -> one cap."""
+    curvs, dists = ([], []) if self._vision_off else curvatures_from_model(model)
+    by_map = self._tele_curve_win == "map" and d_apex >= 0.0 and v_curve != float('inf')
+    drop = self._a_decel_max if self._a_decel_max > C.REGEN_A_DECEL else CURVE_PROFILE_DROP   # sharp late map curve
+    prev = self._applied
+    pen = self.veh.rain_penalty_ms()                       # v_curve already has it: add it back for the map point
+    self._applied = self._profile.update(
+      v_ego, v_cruise, curvs, dists, 0.0 if self._vision_off else self._yaw_lat, self.tune['A_LAT_TARGET'] / LAT_PROFILE_REF,
+      dt, pen=pen, map_pt=(k_apex, d_apex, v_curve + pen) if by_map else None, drop=drop,
+      lane_change=self._moving_over(model, now))
+    k, d, v, who = self._profile.bind
+    self._tele_prof = who
+    if who == "vis":                                       # the screen's camera line shows the speed that limits
+      self._tele_vis_k, self._tele_vis_d, self._tele_vis_v = float(k), float(d), float(v)
+    if self._applied >= v_cruise - 0.1:
+      self._state = "idle"
+    elif prev is None or self._applied < prev - 1e-3:
+      self._state = "brake"
+    else:
+      self._state = "release" if self._applied > prev + 1e-3 else "hold"
+    return min(v_cruise, self._applied)
+
+  def _moving_over(self, model, now) -> bool:
+    """curveprofile-se: blinker on or lane change under way, or that ended less than LC_HOLD_S ago."""
+    try:
+      if str(model.meta.laneChangeState) in ("laneChangeStarting", "laneChangeFinishing"):
+        self._moving_t = now
+    except AttributeError:
+      pass
+    return now - max(self._moving_t, self._blinker_t) < LC_HOLD_S
+
+  def _finish_cap(self, capped, v_cruise, v_cruise_set, v_ego, k_apex, d_apex, v_curve, tta, now) -> float:
     # SPEED-LIMIT FLOOR (driver rule 2026-07-01): on a HIGHWAY, never trim below the posted limit — only from
     # the set speed DOWN TOWARD the limit. This bounds the downside (worst case = the limit, never the old deep
     # over-slow), which is what makes the lower A_LAT_TARGET safe. Off-highway / no limit data -> no floor

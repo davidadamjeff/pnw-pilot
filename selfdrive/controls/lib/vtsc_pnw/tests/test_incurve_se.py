@@ -6,6 +6,11 @@ from openpilot.selfdrive.controls.lib.vtsc_pnw import vtsc_controller as VC
 from openpilot.selfdrive.controls.lib.vtsc_pnw.tests import test_vtsc_pnw as T
 
 
+@pytest.fixture(autouse=True)
+def _apex_states(monkeypatch):
+  monkeypatch.setattr(VC, "CURVE_PROFILE_ON", False)   # incurve-se belongs to the apex states (now the fallback)
+
+
 def _model(k, apex_d, v, yaw):
   m = T._fake_model(k, apex_d, v)
   m.orientationRate.z[0] = yaw                 # the car's yaw rate now; later points carry the curve ahead

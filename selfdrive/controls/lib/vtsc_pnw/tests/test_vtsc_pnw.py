@@ -879,3 +879,4 @@ def _fixed_lat_accel(monkeypatch):
   has its own tests (test_latprofile_se.py)."""
   from openpilot.selfdrive.controls.lib.vtsc_pnw import vtsc_controller as _VC
   monkeypatch.setattr(_VC, "LAT_PROFILE_ON", False)
+  monkeypatch.setattr(_VC, "CURVE_PROFILE_ON", False)   # these test the apex states
