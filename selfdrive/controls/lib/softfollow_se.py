@@ -1,0 +1,157 @@
+"""softfollow-se (2026-12-24): one rule for how softly we may brake behind a lead, instead of four floors stacked with max().
+
+Why: softapproach, queuesoft, matchfloor and calmfollow each allowed softer braking in their own situation, so the softest
+always won, also when the lead braked for real; and queuesoft assumed every small lead decel lasts until the lead stands
+still, so noise in aLeadK became a brake tap. In 2/3 of the measured brake taps of 2026-12-22 the lead lost < 3 km/h.
+
+How: the gap is a buffer. Each tick: the softest constant decel that keeps the gap above least_gap(v) for the next 8 s.
+  * A small lead decel is taken to last HOLD_LO s, a firm one until the lead stands still.
+  * A lead decel counts in full only once its speed has really dropped (or at once when it is firm, FIRM).
+  * Under COAST of needed decel: just lift off. Above it the MPC may brake, never harder than needed (+ margin).
+  * What is needed is never cut: from NEED_FULL up the MPC decides alone.
+Only ever softens the MPC (max), so with this off or failing the MPC brakes as upstream.
+
+Pure: no params, no clock."""
+import math
+from collections import deque
+
+STOP_GAP = 2.6                                    # m, planned; lands at 1.5-1.8 m after a lead's -2..-3 (driver: ~2 m)
+LEAST_T_V = (20.0 / 3.6, 50.0 / 3.6, 80.0 / 3.6)  # m/s
+LEAST_T = (0.25, 0.5, 0.85)                       # s, + STOP_GAP: 0.97 s at 80, 0.93 s at 120 (German fine: under 0.9 s)
+HOLD_A = (0.5, 2.0)                               # m/s^2 lead decel ...
+HOLD_LO, HOLD_HI = 1.5, 8.0                       # s ... is assumed to last this long
+FIRM = (1.0, 2.0)                                 # m/s^2: unconfirmed lead decel counts by 0..1 between these
+TREND_S = 0.8                                     # s, the lead's speed drop over this confirms its decel
+COAST = 0.15                                      # m/s^2 needed: up to here lift off only
+COAST_A = -0.25                                   # m/s^2, lift off
+COAST_BAND_S = 0.2                                # s inside the wanted gap: full lift off
+GAS_K, GAS_G = 0.4, 0.8                           # 1/s: gas toward a car that is not pulling away
+MIN_V = 1.0                                       # m/s, below: the MPC's own stop
+MARGIN = 0.15                                     # share added to the needed decel
+NEED_FULL = (1.8, 2.5)                            # m/s^2 needed: the floor fades out, the MPC decides
+CRIT_T = 0.55                                     # s, + STOP_GAP: not planned below after a cut-in ...
+CRIT_KEEP = 0.9                                   # ... and when already below: keep this share of the gap we have
+RESTORE_A = 0.25                                  # m/s^2, to reopen a gap below least_gap when not closing
+SOFTEN = 0.8                                      # m/s^3, how fast braking is let go
+HORIZON, DT = 8.0, 0.2
+
+
+def interp(x, xs, ys):
+  if x <= xs[0]:
+    return ys[0]
+  for i in range(1, len(xs)):
+    if x <= xs[i]:
+      return ys[i - 1] + (x - xs[i - 1]) / (xs[i] - xs[i - 1]) * (ys[i] - ys[i - 1])
+  return ys[-1]
+
+
+def least_gap(v: float) -> float:
+  return STOP_GAP + interp(v, LEAST_T_V, LEAST_T) * v
+
+
+def margin(v: float, d: float, vl: float, al: float, hold: float, b: float, short: float) -> float:
+  """Smallest (gap - least gap) over the horizon when we brake at b and the lead at al for hold s. short: how far
+  inside the least gap we may go because we already are (cut-in): shrinks to nothing as we slow to a stop."""
+  t, worst, ve = 0.0, float('inf'), v
+  short /= max(v, 1.0)
+  while t < HORIZON:
+    worst = min(worst, d - least_gap(ve) + short * ve)
+    if ve <= 0.0:
+      break
+    v2, w2 = max(ve - b * DT, 0.0), max(vl + (al if t < hold else 0.0) * DT, 0.0)
+    d += 0.5 * (vl + w2 - ve - v2) * DT
+    ve, vl, t = v2, w2, t + DT
+  return worst
+
+
+def needed_decel(v: float, d: float, vl: float, al: float, hold: float) -> float:
+  """Softest constant decel (m/s^2, 0..3.5) that keeps the least gap; 3.5 = not enough."""
+  least = least_gap(v)
+  crit = min(STOP_GAP + CRIT_T * v, CRIT_KEEP * d)
+  short = min(max(1.5 * (least - d), 0.0), max(least - crit, 0.0))
+  if margin(v, d, vl, al, hold, 0.0, short) >= 0.0:
+    return 0.0
+  lo, hi = 0.0, 3.5
+  if margin(v, d, vl, al, hold, hi, short) < 0.0:
+    return hi
+  for _ in range(9):
+    mid = 0.5 * (lo + hi)
+    if margin(v, d, vl, al, hold, mid, short) >= 0.0:
+      hi = mid
+    else:
+      lo = mid
+  return hi
+
+
+class SoftFollow:
+  def __init__(self) -> None:
+    self.reset()
+
+  def reset(self) -> None:
+    self._v = deque()                             # (t, lead speed)
+    self._t = 0.0
+    self._d = None
+    self.out = None
+    self.need = 0.0
+
+  def lead_decel(self, vl: float, al: float) -> float:
+    """The lead decel to plan with (<= 0)."""
+    if al >= 0.0:
+      return 0.0
+    t0, v0 = self._v[0]
+    span = self._t - t0
+    real = min((vl - v0) / span, 0.0) if span >= 0.5 * TREND_S else 0.0
+    sure = interp(-al, FIRM, (0.0, 1.0))
+    return min(al * sure, max(al, real))
+
+  def _watch(self, d: float, vl: float, dt: float) -> None:
+    self._t += dt
+    if self._d is not None and abs(d - self._d) > max(4.0, 0.1 * d):   # another car
+      self._v.clear()
+    self._d = d
+    self._v.append((self._t, vl))
+    while len(self._v) > 1 and self._v[1][0] <= self._t - TREND_S:
+      self._v.popleft()
+
+  def idle(self, lead, dt: float) -> None:
+    """The lead does not limit us now: keep watching its speed, so that a brake tap is judged at once later."""
+    self.out = None
+    try:
+      if lead is not None and bool(lead.status) and math.isfinite(lead.dRel) and math.isfinite(lead.vLeadK):
+        self._watch(float(lead.dRel), float(lead.vLeadK), dt)
+        return
+    except (AttributeError, TypeError, ValueError):
+      pass
+    self.reset()
+
+  def update(self, lead, v_ego: float, a_mpc: float, t_follow: float, dt: float) -> float:
+    """a_mpc (the lead-limited MPC accel) or something softer."""
+    try:
+      ok = lead is not None and bool(lead.status)
+      d, vl, al = (float(lead.dRel), float(lead.vLeadK), float(lead.aLeadK)) if ok else (0.0, 0.0, 0.0)
+    except (AttributeError, TypeError, ValueError):
+      ok = False
+    if not ok or not all(math.isfinite(x) for x in (d, vl, al, v_ego, a_mpc)):
+      self.reset()
+      return a_mpc
+    self._watch(d, vl, dt)
+
+    al = self.lead_decel(vl, al)
+    self.need = need = needed_decel(v_ego, d, max(vl, 0.0), al, interp(-al, HOLD_A, (HOLD_LO, HOLD_HI)))
+    wanted = STOP_GAP + t_follow * v_ego
+    if need <= COAST:
+      floor = COAST_A * min(1.0, max(need / COAST, (wanted - d) / (COAST_BAND_S * max(v_ego, 5.0)), 0.0))
+    else:
+      floor = -need * (1.0 + MARGIN)
+      floor += (min(a_mpc, floor) - floor) * interp(need, NEED_FULL, (0.0, 1.0))
+    if d < least_gap(v_ego) and v_ego > 8.0 and vl < v_ego + 1.0:
+      floor = min(floor, -RESTORE_A)
+    a = max(a_mpc, floor)
+    if a > 0.0 and vl < v_ego + 1.0:                      # no gas we would have to brake away again
+      a = min(a, max(0.0, GAS_K * (vl - v_ego) + GAS_G * (d - wanted) / max(v_ego, 5.0)))
+    if self.out is not None and a > self.out and self.out < 0.0:       # let go of the brake gently
+      a = min(a, self.out + SOFTEN * dt)
+    if v_ego < MIN_V:
+      a = a_mpc
+    self.out = a
+    return a

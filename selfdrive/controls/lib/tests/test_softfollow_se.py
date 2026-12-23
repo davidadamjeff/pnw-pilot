@@ -1,0 +1,103 @@
+"""softfollow-se: one rule for how softly we may brake behind a lead (see softfollow_se.py)."""
+import types
+
+import pytest
+
+from openpilot.selfdrive.controls.lib import softfollow_se as SF
+
+DT = 0.05
+
+
+def _lead(d, vl, al=0.0, status=True):
+  return types.SimpleNamespace(status=status, dRel=d, vLeadK=vl, aLeadK=al)
+
+
+def _hold(d, v, vl, al=0.0, a_mpc=-3.0, tf=1.3, n=40):
+  sf, a = SF.SoftFollow(), 0.0
+  for _ in range(n):
+    a = sf.update(_lead(d, vl, al), v, a_mpc, tf, DT)
+  return a
+
+
+def _follow(v0, gap_s, lead_decel, drop, t_end=25.0):
+  """Closed loop, MPC stand-in asks for full braking whenever the lead limits. Returns (min gap, hardest accel, end speed)."""
+  sf, v, vl, d, al, worst, hard = SF.SoftFollow(), v0, v0, gap_s * v0, 0.0, 1e9, 0.0
+  for _ in range(int(t_end / DT)):
+    tgt = -lead_decel if vl > v0 - drop else 0.0
+    al += (tgt - al) * DT / 0.3
+    vl2 = max(vl + al * DT, 0.0)
+    a = sf.update(_lead(d, vl, al), v, -3.5 if d < 2.0 + 1.3 * v else 0.0, 1.3, DT)
+    v2 = max(v + a * DT, 0.0)
+    d += 0.5 * (vl + vl2 - v - v2) * DT
+    v, vl = v2, vl2
+    worst, hard = min(worst, d), min(hard, a)
+  return worst, hard, v
+
+
+@pytest.mark.parametrize("kmh", [50, 80, 100, 130, 150])
+def test_least_gap_stays_above_the_german_fine_limit(kmh):
+  v = kmh / 3.6
+  if kmh > 80:
+    assert SF.least_gap(v) / v >= 0.9
+  assert SF.least_gap(0.0) >= 2.0
+
+
+def test_noise_in_lead_accel_is_only_a_lift_off():
+  assert _hold(45.0, 33.0, 33.0, al=-0.8) >= SF.COAST_A - 1e-6       # its speed never drops
+
+
+def test_small_closing_speed_uses_the_gap_as_buffer():
+  assert _hold(53.0, 38.0, 34.5) > -0.6                              # 15:22:52: the MPC asked for -0.97
+
+
+def test_firm_lead_braking_counts_at_once():
+  sf = SF.SoftFollow()
+  assert sf.update(_lead(40.0, 30.0, -4.0), 30.0, -3.5, 1.3, DT) < -1.5
+
+
+@pytest.mark.parametrize("v0,gap", [(120 / 3.6, 1.3), (80 / 3.6, 1.4), (50 / 3.6, 1.5), (30 / 3.6, 1.5)])
+def test_lead_braking_to_a_stop_leaves_a_gap(v0, gap):
+  worst, _, v = _follow(v0, gap, 2.5, v0)
+  assert worst > 1.2 and v < 1.0
+
+
+def test_short_slowdown_is_absorbed():
+  worst, hard, _ = _follow(33.0, 1.4, 1.0, 2.0)
+  assert hard > -0.9 and worst > SF.least_gap(31.0) - 3.0
+
+
+def test_tight_situation_is_left_to_the_mpc():
+  assert _hold(8.0, 25.0, 15.0, a_mpc=-3.5) == pytest.approx(-3.5)
+
+
+@pytest.mark.parametrize("d", [25.0, 20.0, 15.0, 12.0])
+def test_inside_the_least_gap_it_reopens_gently(d):
+  assert _hold(d, 33.0, 33.0) == pytest.approx(-SF.RESTORE_A, abs=0.06)
+
+
+def test_cut_in_closer_and_slower_is_matched_not_slammed():
+  v, vl = 33.0, 30.5                                # 9 km/h slower at 0.75 s
+  a = _hold(25.0, v, vl)
+  assert -1.3 < a < -0.25
+
+
+def test_never_harder_than_the_mpc_except_letting_go():
+  sf = SF.SoftFollow()
+  assert sf.update(_lead(60.0, 30.0), 30.0, -0.05, 1.3, DT) >= -0.05 - 1e-9
+
+
+def test_brake_is_let_go_gently():
+  sf = SF.SoftFollow()
+  for _ in range(5):
+    a = sf.update(_lead(25.0, 20.0, -3.0), 28.0, -3.0, 1.3, DT)
+  b = sf.update(_lead(90.0, 40.0, 1.0), 28.0, 1.0, 1.3, DT)
+  assert b == pytest.approx(a + SF.SOFTEN * DT)
+
+
+@pytest.mark.parametrize("lead", [None, _lead(20.0, 10.0, status=False), _lead(float('nan'), 10.0), types.SimpleNamespace()])
+def test_bad_lead_means_the_mpc_brakes(lead):
+  assert SF.SoftFollow().update(lead, 20.0, -2.0, 1.3, DT) == -2.0
+
+
+def test_almost_standing_the_mpc_stops():
+  assert _hold(5.0, 0.5, 0.0, a_mpc=-0.8) == -0.8

@@ -15,6 +15,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import Longi
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import get_T_FOLLOW  # tightfollow2pnw v2
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan
+from openpilot.selfdrive.controls.lib.softfollow_se import SoftFollow
 from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCController  # vtsc
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller import SpeedAdjustController  # speedadjust2pnw
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle  # standstillsoft2pnw
@@ -38,6 +39,7 @@ from openpilot.common.params import Params  # xtra-se
 # So lift ONLY the highway region (25 & 40 m/s bands) again: 1.2->1.4 (0.14 g) at 56 mph, 0.9->1.2 (0.12 g)
 # at 89 mph. Still under the 0.2 g knee and ACCEL_MAX. Straight-road only: limit_accel_in_turns() clamps
 # this AFTER get_max_accel() (line ~130), and VTSC only lowers the target speed, so curve braking is untouched.
+SOFT_FOLLOW_ON = True   # softfollow-se; False = the four separate floors
 A_CRUISE_MAX_VALS = [1.6, 1.5, 1.4, 1.2]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
@@ -83,6 +85,8 @@ class LongitudinalPlanner:
     self.fcw = False
     self.dt = dt
     self.allow_throttle = True
+    self.soft_follow = (SoftFollow(), SoftFollow())   # softfollow-se: lead one, lead two
+    self._sf_err_t = None
     self.vtsc = VTSCController(CP)   # vtsc: curve speed control, default OFF (behavior-neutral)
     self.speedadjust = SpeedAdjustController(CP)   # speedadjust2pnw: limit-drop + police cruise cap, default OFF
     self.veh = PnwVehicle(CP)   # standstillsoft2pnw: Lightning gentle standstill-launch accel cap (Tesla -> inf)
@@ -364,18 +368,22 @@ class LongitudinalPlanner:
                                                                         action_t=action_t, vEgoStopping=self.CP.vEgoStopping)
     # softapproach-se: lead-induced MPC braking no harder than the approach needs (see pnw_vehicle).
     if self.mpc.source in (LongitudinalPlanSource.lead0, LongitudinalPlanSource.lead1):
-      soft_floor = self.veh.soft_approach_floor(lead_plan,
-                                                v_ego, getattr(self, "_t_follow_used", 1.45))
-      if soft_floor is not None:
-        output_a_target_mpc = max(output_a_target_mpc, soft_floor)
-      # queuesoft-se: in a queue, use the gap as a buffer instead of braking as hard as the lead.
-      qs_floor = self.veh.queue_soft_floor(lead_plan, v_ego, getattr(self, "_t_follow_used", None))
-      if qs_floor is not None:
-        output_a_target_mpc = max(output_a_target_mpc, qs_floor)
-      # matchfloor-se: a bit too close behind a steady lead -> brake only to its speed, then roll.
-      mf_floor = self.veh.match_speed_floor(lead_plan, v_ego)
-      if mf_floor is not None:
-        output_a_target_mpc = max(output_a_target_mpc, mf_floor)
+      if SOFT_FOLLOW_ON:
+        # softfollow-se: one rule for how softly we may brake behind a lead (replaces the three below + calmfollow)
+        output_a_target_mpc = self._soft_follow(radar_plan, v_ego, float(output_a_target_mpc))
+      else:
+        soft_floor = self.veh.soft_approach_floor(lead_plan,
+                                                  v_ego, getattr(self, "_t_follow_used", 1.45))
+        if soft_floor is not None:
+          output_a_target_mpc = max(output_a_target_mpc, soft_floor)
+        # queuesoft-se: in a queue, use the gap as a buffer instead of braking as hard as the lead.
+        qs_floor = self.veh.queue_soft_floor(lead_plan, v_ego, getattr(self, "_t_follow_used", None))
+        if qs_floor is not None:
+          output_a_target_mpc = max(output_a_target_mpc, qs_floor)
+        # matchfloor-se: a bit too close behind a steady lead -> brake only to its speed, then roll.
+        mf_floor = self.veh.match_speed_floor(lead_plan, v_ego)
+        if mf_floor is not None:
+          output_a_target_mpc = max(output_a_target_mpc, mf_floor)
       # lcroll-se: roll in behind a new-lane car instead of braking to rebuild the gap.
       lcr_floor = self.veh.lane_change_roll_floor(lead_plan, v_ego)
       if lcr_floor is not None:
@@ -394,6 +402,8 @@ class LongitudinalPlanner:
         ot_floor = None
       if ot_floor is not None:
         output_a_target_mpc = max(output_a_target_mpc, ot_floor)
+    else:
+      self._sf_idle(radar_plan)
     # lclock-se: during a lane change the MPC lead sits in neither the old nor the new lane -> lift-off at most
     try:
       if self._side_on and self.mpc.source in (LongitudinalPlanSource.lead0, LongitudinalPlanSource.lead1):
@@ -432,7 +442,7 @@ class LongitudinalPlanner:
       self.calm_follow = CalmFollow()
     try:
       t_f = getattr(self, "_t_follow_used", 1.45)
-      if t_f <= 1.3 and not sm['carState'].gasPressed:
+      if t_f <= 1.3 and not sm['carState'].gasPressed and not SOFT_FOLLOW_ON:
         self.output_a_target = self.calm_follow.update(lead_plan, v_ego, float(self.output_a_target), t_f, self.dt)
       else:
         self.calm_follow.a = None
@@ -441,6 +451,33 @@ class LongitudinalPlanner:
     if rc_cap is not None:                                       # rightcoast-se: calm-follow may not lift it again
       self.output_a_target = min(self.output_a_target, accel_clip[1])
     self.prev_accel_clip = accel_clip
+
+  def _soft_follow(self, radar_plan, v_ego: float, a_mpc: float) -> float:
+    """softfollow-se: a_mpc, softened. When the MPC brakes for the second lead, both leads must allow it. Any failure ->
+    the MPC's own braking."""
+    try:
+      tf = float(getattr(self, "_t_follow_used", 1.45))
+      a = self.soft_follow[0].update(radar_plan.leadOne, v_ego, a_mpc, tf, self.dt)
+      if self.mpc.source == LongitudinalPlanSource.lead1:
+        a = min(a, self.soft_follow[1].update(radar_plan.leadTwo, v_ego, a_mpc, tf, self.dt))
+      else:
+        self.soft_follow[1].idle(radar_plan.leadTwo, self.dt)
+      return a if math.isfinite(a) else a_mpc
+    except Exception as e:
+      for sf in self.soft_follow:
+        sf.reset()
+      if self._sf_err_t is None or time.monotonic() - self._sf_err_t > 60.0:
+        cloudlog.exception(f"softfollow failed ({type(e).__name__}) -- the MPC brakes alone")
+        self._sf_err_t = time.monotonic()
+      return a_mpc
+
+  def _sf_idle(self, radar_plan) -> None:
+    try:
+      for sf, lead in zip(self.soft_follow, (radar_plan.leadOne, radar_plan.leadTwo), strict=True):
+        sf.idle(lead, self.dt)
+    except Exception:
+      for sf in self.soft_follow:
+        sf.reset()
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')
