@@ -15,9 +15,9 @@ Pure: no params, no clock."""
 import math
 from collections import deque
 
-STOP_GAP = 2.6                                    # m, planned; lands at 1.5-1.8 m after a lead's -2..-3 (driver: ~2 m)
+STOP_GAP = 3.4                                    # m, planned; lands at 1.4-3 m after a lead's -2..-3 (driver: ~2 m)
 LEAST_T_V = (20.0 / 3.6, 50.0 / 3.6, 80.0 / 3.6)  # m/s
-LEAST_T = (0.25, 0.5, 0.85)                       # s, + STOP_GAP: 0.97 s at 80, 0.93 s at 120 (German fine: under 0.9 s)
+LEAST_T = (0.25, 0.5, 0.85)                       # s, + STOP_GAP: 1.00 s at 80, 0.95 s at 120 (German fine: under 0.9 s)
 HOLD_A = (0.5, 2.0)                               # m/s^2 lead decel ...
 HOLD_LO, HOLD_HI = 1.5, 8.0                       # s ... is assumed to last this long
 FIRM = (1.0, 2.0)                                 # m/s^2: unconfirmed lead decel counts by 0..1 between these
@@ -33,6 +33,7 @@ CRIT_T = 0.55                                     # s, + STOP_GAP: not planned b
 CRIT_KEEP = 0.9                                   # ... and when already below: keep this share of the gap we have
 RESTORE_A = 0.25                                  # m/s^2, to reopen a gap below least_gap when not closing
 SOFTEN = 0.8                                      # m/s^3, how fast braking is let go
+CRUISE_K, CRUISE_A = 0.8, -1.2                    # 1/s, m/s^2: braking toward the cruise / curve speed is not softened
 HORIZON, DT = 8.0, 0.2
 
 
@@ -124,8 +125,9 @@ class SoftFollow:
       pass
     self.reset()
 
-  def update(self, lead, v_ego: float, a_mpc: float, t_follow: float, dt: float) -> float:
-    """a_mpc (the lead-limited MPC accel) or something softer."""
+  def update(self, lead, v_ego: float, a_mpc: float, t_follow: float, dt: float, v_cruise: float = 1e3) -> float:
+    """a_mpc (the lead-limited MPC accel) or something softer. v_cruise: the MPC names the lead as its source although a
+    curve or speed limit is what it brakes for, so that part of the braking is kept."""
     try:
       ok = lead is not None and bool(lead.status)
       d, vl, al = (float(lead.dRel), float(lead.vLeadK), float(lead.aLeadK)) if ok else (0.0, 0.0, 0.0)
@@ -146,6 +148,7 @@ class SoftFollow:
       floor += (min(a_mpc, floor) - floor) * interp(need, NEED_FULL, (0.0, 1.0))
     if d < least_gap(v_ego) and v_ego > 8.0 and vl < v_ego + 1.0:
       floor = min(floor, -RESTORE_A)
+    floor = min(floor, max(CRUISE_K * (v_cruise - v_ego), CRUISE_A))
     a = max(a_mpc, floor)
     if a > 0.0 and vl < v_ego + 1.0:                      # no gas we would have to brake away again
       a = min(a, max(0.0, GAS_K * (vl - v_ego) + GAS_G * (d - wanted) / max(v_ego, 5.0)))

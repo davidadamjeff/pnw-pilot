@@ -370,7 +370,7 @@ class LongitudinalPlanner:
     if self.mpc.source in (LongitudinalPlanSource.lead0, LongitudinalPlanSource.lead1):
       if SOFT_FOLLOW_ON:
         # softfollow-se: one rule for how softly we may brake behind a lead (replaces the three below + calmfollow)
-        output_a_target_mpc = self._soft_follow(radar_plan, v_ego, float(output_a_target_mpc))
+        output_a_target_mpc = self._soft_follow(radar_plan, v_ego, float(output_a_target_mpc), v_cruise)
       else:
         soft_floor = self.veh.soft_approach_floor(lead_plan,
                                                   v_ego, getattr(self, "_t_follow_used", 1.45))
@@ -452,14 +452,14 @@ class LongitudinalPlanner:
       self.output_a_target = min(self.output_a_target, accel_clip[1])
     self.prev_accel_clip = accel_clip
 
-  def _soft_follow(self, radar_plan, v_ego: float, a_mpc: float) -> float:
-    """softfollow-se: a_mpc, softened. When the MPC brakes for the second lead, both leads must allow it. Any failure ->
-    the MPC's own braking."""
+  def _soft_follow(self, radar_plan, v_ego: float, a_mpc: float, v_cruise: float) -> float:
+    """softfollow-se: a_mpc, softened as far as every lead and the cruise / curve speed allow. Any failure -> the MPC's own
+    braking."""
     try:
       tf = float(getattr(self, "_t_follow_used", 1.45))
-      a = self.soft_follow[0].update(radar_plan.leadOne, v_ego, a_mpc, tf, self.dt)
-      if self.mpc.source == LongitudinalPlanSource.lead1:
-        a = min(a, self.soft_follow[1].update(radar_plan.leadTwo, v_ego, a_mpc, tf, self.dt))
+      a = self.soft_follow[0].update(radar_plan.leadOne, v_ego, a_mpc, tf, self.dt, v_cruise)
+      if radar_plan.leadTwo.status or self.mpc.source == LongitudinalPlanSource.lead1:
+        a = min(a, self.soft_follow[1].update(radar_plan.leadTwo, v_ego, a_mpc, tf, self.dt, v_cruise))
       else:
         self.soft_follow[1].idle(radar_plan.leadTwo, self.dt)
       return a if math.isfinite(a) else a_mpc

@@ -99,5 +99,14 @@ def test_bad_lead_means_the_mpc_brakes(lead):
   assert SF.SoftFollow().update(lead, 20.0, -2.0, 1.3, DT) == -2.0
 
 
+@pytest.mark.parametrize("d", [30.0, 38.0, 45.0])
+def test_braking_for_a_curve_is_kept_behind_a_lead(d):
+  sf = SF.SoftFollow()
+  for _ in range(20):
+    a = sf.update(_lead(d, 28.0), 28.0, -1.0, 1.3, DT, 22.0)     # calm lead, curve speed 80 km/h
+  assert a == pytest.approx(-1.0)
+  assert sf.update(_lead(d, 28.0), 28.0, -1.0, 1.3, DT, 40.0) > -1.0
+
+
 def test_almost_standing_the_mpc_stops():
   assert _hold(5.0, 0.5, 0.0, a_mpc=-0.8) == -0.8
