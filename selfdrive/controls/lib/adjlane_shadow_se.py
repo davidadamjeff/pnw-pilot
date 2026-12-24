@@ -61,6 +61,7 @@ LIVE_LC_D_MAX = 70.0        # m, lane-change target: only the lane and the speed
 # that car as its lead (-0.9 m/s^2). The boundary line being crossed is followed by continuity, so after crossing the
 # target lane is "own", and a lead in neither the old nor the target lane is flagged (loff) for the planner.
 LC_LINE_D = 10.0            # m, distance at which the boundary line is followed
+NOT_OURS_T = 0.8            # s: a car in the new lane nearer than this counts at once, over the line or not
 LOFF_MARGIN = 0.6           # m beyond a lane line before a lead counts as in another lane
 LOFF_D_MAX = 90.0           # m
 LOFF_D_MIN = 25.0           # m: anything nearer is braked for whatever lane it seems to be in
@@ -88,6 +89,8 @@ class AdjLaneShadow:
     self.trace_path = TRACE_PATH if path == LOG_PATH else path + ".trace"
     self.lc_line = None         # lclock-se: model-frame y of the boundary line being crossed (at LC_LINE_D)
     self.lc_crossed = False
+    self.not_ours: tuple = ()   # tracks in the lane we move to while we are still in the old one
+    self.not_ours_t = -1e9
 
   # ---- geometry --------------------------------------------------------------------------------------------
   @staticmethod
@@ -144,7 +147,12 @@ class AdjLaneShadow:
     lead_id_now = int(lead[3]) if lead[0] else -1
     lead_geo = None
     trace: list = []            # lanetrace-se
+    slow_there = False         # something slow or standing in the lane we want: no gas toward it (never a brake by itself)
     for tid, d, y_rel, v_lead, a_lead in tracks:
+      if lc_on and 0.0 < d <= LIVE_LC_D_MAX and math.isfinite(v_lead) and v_lead < MIN_MOVING_V:
+        b = self.lane_bounds(lines, probs, d)
+        lane, edge = self.classify(-y_rel, b) if b is not None else (None, 0.0)
+        slow_there = slow_there or (lane == ("own" if self.lc_crossed else lc_dir) and 0.4 < edge < LANE_W - 0.4)
       if not (0.0 < d <= MAX_D) or not math.isfinite(v_lead) or v_lead < MIN_MOVING_V:
         continue
       b = self.lane_bounds(lines, probs, d)
@@ -214,14 +222,16 @@ class AdjLaneShadow:
     live_lc, live_lcc = None, None
     if lc_state in ("pre", "start", "finish") and lc_dir in ("left", "right"):   # whole change: keep tracking it
       stage = {"pre": 0, "start": 1, "finish": 2}[lc_state]
-      if self.lc_crossed:
-        stage = 2                                      # over the line: in the new lane now
+      stage = 2 if self.lc_crossed else min(stage, 1)  # over the line: in the new lane now; before that never "finish"
       near = [c for c in lanes["own" if self.lc_crossed else lc_dir] if c[0] <= LIVE_LC_D_MAX]
       if near:
         c = min(near)
         live_lc = (c[0], c[1], stage)
-      elif self.lane_bounds(lines, probs, 40.0) is not None:
+      elif not slow_there and self.lane_bounds(lines, probs, 40.0) is not None:
         live_lcc = stage                               # lcboost-se: target lane seen and empty within 70 m
+    ours = lc_on and not self.lc_crossed
+    self.not_ours = tuple(c[3] for c in lanes[lc_dir] if c[0] > NOT_OURS_T * v_ego and c[4] > CUTIN_EDGE_M) if ours else ()
+    self.not_ours_t = t
     # lclock-se: lead in neither the lane we leave nor the one we go to (clearly past a line)
     loff = None
     if lc_on and lead_geo is not None and LOFF_D_MIN <= lead_geo[0] <= LOFF_D_MAX:

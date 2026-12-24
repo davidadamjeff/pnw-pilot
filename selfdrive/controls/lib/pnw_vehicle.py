@@ -13,6 +13,8 @@ import math
 import os
 import stat
 
+import numpy as np
+
 from cereal import log  # tightfollow2pnw: LongitudinalPersonality enum for the aggressive-only check
 from openpilot.common.swaglog import cloudlog  # rule2fixes2pnw: _load_curve_config failures are logged
 from openpilot.selfdrive.controls.lib.ces_pnw.icbm_shape import MODES as SHAPE_MODES   # curveshape2pnw
@@ -63,6 +65,7 @@ _SR_CUT_COAST = 0.15                 # m/s^2, at least this much lift-off for a 
 _LCB_MIN, _LCB_MAX = 0.2, 0.6        # m/s^2, lcboost-se: gas before moving out left
 _SR_LC_START_DECEL = 0.3             # m/s^2, lcstage-se: lift-off only while moving over into the new lane
 _SR_MAX_DECEL = 1.0                  # m/s^2, never more than this from the side radar (the MPC brakes if needed)
+_XTRA_SHIFT_V = (8.0, 20.0)          # m/s: all of it below, nothing above
 _XTRA_STOP_SHIFT = 3.0               # m, flow-se: the MPC stops 6 - 3 = 3 m behind (driver: 1.5..4.7 m)
 
 # lcmerge-se: soft gap after a lane change. When the car changes lanes, the camera picks up the car
@@ -73,6 +76,7 @@ _XTRA_STOP_SHIFT = 3.0               # m, flow-se: the MPC stops 6 - 3 = 3 m beh
 # untouched: a slower or braking car ahead is still matched by the MPC, and FCW is unchanged.
 _LCM_MIN_T = 0.5                     # s, floor for the accepted gap
 _LCM_HOLD_S = 3.0                    # s after the lane change ends that a new short gap is still accepted
+_LCM_BRAKING, _LCM_BRAKING_S_PER_S = -1.0, 0.15   # m/s^2, s/s: a lead slowing harder than this shortens no gap; it regains
 _LCM_RECOVER_S_PER_S = 0.02          # s of gap regained per second: at 120 km/h ~2 km/h slower than the
                                      # lead (0.1 made it drop ~11 km/h below the lead, then chase; gapaccept-se)
 # matchfloor-se: when a bit too close behind a lead that isn't braking, brake only down to the lead's
@@ -147,6 +151,7 @@ _LCR_MIN_T = 0.5                     # s, gap kept at minimum
 _LCR_K = 1.3
 _LCR_BASE = 0.3                      # m/s^2, mildest floor
 _LCR_MIN_ROOM = 5.0                  # m
+_LCL_ROAD_TAU, _LCL_BLIND_TAU = 0.3, 1.5   # s: how fast the road's curvature is followed, lane lines seen / not seen
 _LCR_LEAD_HARD_BRAKE = -1.5          # m/s^2 aLeadK (vision noise reaches -1.3)
 
 
@@ -159,9 +164,12 @@ class LaneChangeLateral:
   def __init__(self, max_lat_accel: float = 0.9, max_jerk: float = 1.5) -> None:
     self.max_lat_accel = max_lat_accel
     self.max_jerk = max_jerk
-    self.ref = None
+    self.ref = None                      # the road's own curvature: only what comes on top of it is the lane change
+    self.move = 0.0                      # that part, limited
 
-  def update(self, active: bool, v_ego: float, new_curvature: float, prev_curvature: float, dt: float) -> float:
+  def update(self, active: bool, v_ego: float, new_curvature: float, prev_curvature: float, dt: float,
+             road: float | None = None) -> float:
+    """road: curvature of the lane lines, None = not seen (then the road is what is asked for, slowly followed)."""
     try:
       v = max(float(v_ego), 1.0)
       k_new, k_prev = float(new_curvature), float(prev_curvature)
@@ -171,12 +179,30 @@ class LaneChangeLateral:
     if not active or v < 15.0 or not (math.isfinite(k_new) and math.isfinite(k_prev)):
       self.ref = None
       return new_curvature
+    seen = road is not None and math.isfinite(road)
     if self.ref is None:
-      self.ref = k_prev
-    rate = self.max_jerk / v ** 2 * dt
-    k = min(max(k_new, k_prev - rate), k_prev + rate)
-    dev = self.max_lat_accel / v ** 2
-    return min(max(k, self.ref - dev), self.ref + dev)
+      self.ref, self.move = k_prev, 0.0
+    self.ref += ((road if seen else k_new) - self.ref) * min(dt / (_LCL_ROAD_TAU if seen else _LCL_BLIND_TAU), 1.0)
+    rate, dev = self.max_jerk / v ** 2 * dt, self.max_lat_accel / v ** 2
+    self.move = min(max(k_new - self.ref, self.move - rate, -dev), self.move + rate, dev)
+    return self.ref + self.move
+
+
+def lane_curvature(lines, probs, v_ego: float) -> float | None:
+  """Curvature (1/m, + = right) of the lane we are in from the model's two inner lane lines; None = not seen well."""
+  try:
+    far = min(max(1.6 * v_ego, 25.0), 60.0)
+    out = []
+    for i in (1, 2):
+      if probs[i] < 0.5:
+        continue
+      x, y = np.asarray(list(lines[i].x), dtype=float), np.asarray(list(lines[i].y), dtype=float)
+      ok = (x >= 0.0) & (x <= far)
+      if len(x) == len(y) and ok.sum() >= 6 and np.isfinite(y[ok]).all():
+        out.append(2.0 * float(np.polyfit(x[ok], y[ok], 2)[0]))
+    return sum(out) / len(out) if out and max(abs(k) for k in out) < 0.02 else None
+  except (AttributeError, IndexError, TypeError, ValueError, np.linalg.LinAlgError):
+    return None
 
 # standstillsoft2pnw: the launch accel ramp rises to this ceiling by launch_v (slightly above the stock
 # ~2.0 m/s^2 max so the cap never binds the normal accel envelope at/after launch_v).
@@ -1055,8 +1081,11 @@ class PnwVehicle:
       return None
     return cur
 
+  def lane_change_t_reset(self) -> None:
+    self._lcm_t, self._lcm_hold = None, 0.0
+
   def lane_change_t_follow(self, lane_changing: bool, lead, v_ego: float, base: float,
-                           dt: float | None = None) -> float | None:
+                           dt: float | None = None, a_lead: float = 0.0) -> float | None:
     """lcmerge-se: a T_FOLLOW override (s) that accepts the short gap found after a lane change.
 
     Returns None when inactive (normal gap). While changing lanes and for _LCM_HOLD_S after, the
@@ -1080,8 +1109,9 @@ class PnwVehicle:
     in_window = lane_changing or self._lcm_hold > 0.0
 
     cur = base_f if self._lcm_t is None else self._lcm_t
-    cur = min(cur + _LCM_RECOVER_S_PER_S * step_dt, base_f)
-    if v > 5.0 and lead is not None:
+    braking = not a_lead > _LCM_BRAKING                 # a_lead: its own, unfiltered decel
+    cur = min(cur + (_LCM_BRAKING_S_PER_S if braking else _LCM_RECOVER_S_PER_S) * step_dt, base_f)
+    if v > 5.0 and lead is not None and not braking:
       try:
         have = bool(lead.status) and math.isfinite(float(lead.dRel))
         vl, al = float(lead.vLeadK), float(lead.aLeadK)
@@ -1270,9 +1300,10 @@ class PnwVehicle:
       return None
 
   @staticmethod
-  def stop_shift(xtra: bool) -> float:
-    """flow-se: metres the MPC's stopping distance is shortened by (Xtra only)."""
-    return _XTRA_STOP_SHIFT if xtra else 0.0
+  def stop_shift(xtra: bool, v_ego: float = 0.0) -> float:
+    """flow-se: metres the MPC's stopping distance is shortened by (Xtra only; in a queue, not at speed)."""
+    lo, hi = _XTRA_SHIFT_V
+    return _XTRA_STOP_SHIFT * min(max((hi - v_ego) / (hi - lo), 0.0), 1.0) if xtra else 0.0
 
   def queue_soft_floor(self, lead, v_ego: float, t_follow: float | None = None) -> float | None:
     """queuesoft-se: lowest accel (m/s^2, negative) for lead-induced MPC braking at queue speeds, or None."""

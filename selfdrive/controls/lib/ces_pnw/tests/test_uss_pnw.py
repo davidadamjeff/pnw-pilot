@@ -59,7 +59,8 @@ def test_blindspot():
   assert blindspot(sides(lr=2.0), 25.0) == (True, False)
   assert blindspot(sides(rf=2.4), 25.0) == (False, True)
   assert blindspot(sides(lr=2.6, rf=2.6), 25.0) == (False, False)
-  assert blindspot(sides(lr=1.0), 10.0) == (False, False)
+  assert blindspot(sides(lr=1.0), 10.0) == (True, False)     # a slow motorway queue
+  assert blindspot(sides(lr=1.0), 7.0) == (False, False)
   assert blindspot(None, 25.0) == (False, False)
 
 

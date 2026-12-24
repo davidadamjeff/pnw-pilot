@@ -27,6 +27,7 @@ LCG_DROP_S = 3.0          # s
 LCG_RADAR_S = 0.3         # s a hard decel must persist on one and the same radar track (the spikes are the camera's)
 LCG_SEEN_S = 3.0          # s a radar track's top speed is remembered while another one is the lead (it may come back)
 LCG_LOST_S = 1.5          # s a lost track keeps its history
+SAME_D, SAME_V = 2.5, 1.5 # m, m/s: a new radar number this near the old one is the same car (a track can be renumbered)
 
 OT_MIN_V = 15.0           # m/s
 OT_MIN_T = 0.8            # s gap kept to the car being overtaken
@@ -76,6 +77,7 @@ class _Clamp:
     self.lost_s = 0.0
     self.v_ref = 0.0          # this car's recent top speed, forgotten at LCG_DROP_V per LCG_DROP_S
     self.d = None             # its last distance
+    self.vl = 0.0             # and speed
     self.id = -1              # its radar track
     self.same_s = 0.0         # s of hard decel on that track
     self.t = 0.0
@@ -98,12 +100,13 @@ class _Clamp:
       return None
     tid = track_id(lead)
     known = tid >= 0 and self.id >= 0
-    if (known and tid != self.id) or (not (known and tid == self.id) and self.d is not None and
+    if (known and tid != self.id and not (self.d is not None and abs(d - self.d) < SAME_D and abs(vl - self.vl) < SAME_V)) or (not (known and tid == self.id) and self.d is not None and
                                       abs(d - self.d) > max(5.0 + 5.0 * self.lost_s, 0.1 * d)):   # another car: no speed history
       when, top = self.seen.get(tid, (-1e9, 0.0))
       self.v_ref = top - LCG_DROP_V / LCG_DROP_S * (self.t - when) if self.t - when < LCG_SEEN_S else 0.0
-    self.same_s = self.same_s + dt if known and tid == self.id and al < LCG_A_CLAMP else 0.0
-    self.id = tid
+    self.same_s = self.same_s + dt if known and al < LCG_A_CLAMP and abs(vl - self.vl) < SAME_V and \
+      (tid == self.id or (self.d is not None and abs(d - self.d) < SAME_D)) else 0.0
+    self.id, self.vl = tid, vl
     self.d, self.lost_s = d, 0.0
     self.v_ref = max(self.v_ref - LCG_DROP_V / LCG_DROP_S * dt, vl)
     if tid >= 0:
@@ -260,6 +263,7 @@ FL_TRUST_CLOSING = 1.5    # m/s: the distance shrinks this fast -> the model's c
 FL_USE_RATE = 3.0         # m/s per s: how fast the closing speed used may grow (more braking)
 FL_USE_DOWN = 1.0         # m/s per s: how fast it may shrink (braking released slowly: no on/off pulses)
 FL_MIN_V = 15.0           # m/s
+FL_BELIEVE = 0.8          # m/s^2 of braking needed at the model's own closing speed: from here on it is always believed
 # farlead2-se (2026-12-22 11:38): the first version reset on every 8 m distance step. A car 110 m ahead jitters
 # 85 <-> 102 m in the far field, so it was "new" nearly all the time and got no closing speed at all while we
 # closed on it at 15 km/h; the braking then came late and hard (-1.36 m/s^2 at 25 m). Now: a 3 s trend that the
@@ -324,7 +328,8 @@ class FarLeadFilter:
     while self.hist and self.hist[0][0] < self.t - FL_RATE_S:
       self.hist.pop(0)
     closing = v_ego - vl                       # model, m/s (> 0 = closing)
-    if d < FL_MIN_D or v_ego < FL_MIN_V or closing <= 0.0 or d / closing < FL_MIN_TTC:
+    if d < FL_MIN_D or v_ego < FL_MIN_V or closing <= 0.0 or d / closing < FL_MIN_TTC or \
+       closing * closing > 2.0 * FL_BELIEVE * max(d - STOP_DISTANCE - max(vl, 0.0), 5.0):
       self.use = None
       return radar_state
     if self.t < self.new_until:

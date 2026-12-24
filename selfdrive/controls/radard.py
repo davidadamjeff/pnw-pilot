@@ -82,6 +82,7 @@ class Track:
     self.yRel = y_rel   # -LAT_DIST
     self.vRel = v_rel   # REL_SPEED
     self.vLead = v_lead
+    self.v_top = max(getattr(self, "v_top", v_lead), v_lead)     # its top speed: a car that stops is still a car
     self.measured = measured   # measured or estimate
 
     # computed velocity and accelerations
@@ -156,15 +157,39 @@ class VisionLeadFilter:
     self.aLeadTau = FirstOrderFilter(_LEAD_ACCEL_TAU, 0.45, DT_MDL)
     self.v_pre = FirstOrderFilter(0.0, self._V_PRE_TAU, DT_MDL)   # visionsmooth-se
 
+    self.t, self.hist = 0.0, deque()
+
   def reset(self) -> None:
     self.kf = None
+    self.hist.clear()
 
-  def update(self, v_lead: float) -> tuple[float, float, float]:
+  # visionbrake-se: the low-pass delayed a REAL brake by half a second when the radar is out. The false dips leave the
+  # distance as it was, so once the distance itself shrinks as fast as the speeds say, the raw speed is used at once.
+  _RATE_S, _RATE_MIN_S, _RATE_SHARE = 0.8, 0.35, 0.6
+
+  def _confirmed(self, v_lead: float, d: float | None, v_ego: float) -> bool:
+    if d is None or not math.isfinite(d):
+      self.hist.clear()
+      return False
+    self.t += DT_MDL
+    self.hist.append((self.t, d))
+    while self.t - self.hist[0][0] > self._RATE_S:
+      self.hist.popleft()
+    if self.t - self.hist[0][0] < self._RATE_MIN_S or v_lead >= self.v_pre.x:
+      return False
+    ts, ds = zip(*self.hist, strict=True)
+    return -float(np.polyfit(ts, ds, 1)[0]) > max(self._RATE_SHARE * (v_ego - v_lead), 0.5)
+
+  def update(self, v_lead: float, d: float | None = None, v_ego: float = 0.0) -> tuple[float, float, float]:
     kp = self._kalman_params
+    sure = self._confirmed(v_lead, d, v_ego)
     if self.kf is None or abs(v_lead - self.kf.x[SPEED][0]) > self._SWAP_JUMP_MS:
       self.kf = KF1D([[v_lead], [0.0]], kp.A, kp.C, kp.K)
       self.v_pre.x = v_lead                       # visionsmooth-se: restart the low-pass on the new car
+      self.hist.clear()
     else:
+      if sure:
+        self.v_pre.x = v_lead
       self.kf.update(self.v_pre.update(v_lead))   # visionsmooth-se: smoothed vision speed into the KF
     v_lead_k = float(self.kf.x[SPEED][0])
     a_lead_k = float(self.kf.x[ACCEL][0])
@@ -192,7 +217,12 @@ def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks
     # This isn't exactly right, but it's a good heuristic
     return prob_d * prob_y * prob_v
 
-  track = max(tracks.values(), key=prob)
+  # matchlat-se: a car in the next lane or a sign beside the road is not the camera's car, however well its distance fits
+  near = [c for c in tracks.values() if all(map(math.isfinite, (c.dRel, c.yRel, c.vRel))) and
+          abs(c.yRel + lead.y[0]) <= max(MATCH_LAT_M + MATCH_LAT_K * offset_vision_dist, min(2.0 * lead.yStd[0], 3.0))]
+  if not near:
+    return None
+  track = max(near, key=prob)
 
   # if no 'sane' match is found return -1
   # stationary radar points can be false positives
@@ -209,7 +239,7 @@ def get_RadarState_from_vision(lead_msg: capnp._DynamicStructReader, v_ego: floa
   lead_v_rel_pred = lead_msg.v[0] - model_v_ego
   v_lead_raw = v_ego + lead_v_rel_pred
   if vision_filter is not None:
-    v_lead_out, a_lead_out, a_lead_tau_out = vision_filter.update(v_lead_raw)
+    v_lead_out, a_lead_out, a_lead_tau_out = vision_filter.update(v_lead_raw, float(lead_msg.x[0]), v_ego)
   else:
     v_lead_out, a_lead_out, a_lead_tau_out = v_lead_raw, float(lead_msg.a[0]), 0.3
   return {
@@ -231,10 +261,12 @@ def get_RadarState_from_vision(lead_msg: capnp._DynamicStructReader, v_ego: floa
 INPATH_LAT_M = 1.0        # inpathradar-se: radar track within this of the driving path = in our lane
 INPATH_MIN_CNT = 10       # radar updates (~0.5 s) before a track may override the camera
 INPATH_MIN_V = 3.0        # m/s: moving objects only (bridges / signs are static)
+MATCH_LAT_M, MATCH_LAT_K = 1.8, 0.02   # m, m per m of distance: sideways difference between radar and camera car
+KEEP_S = 3.0              # s: a radar car the camera has confirmed is kept this long without the camera
 INPATH_CLOSER_M = 3.0     # must be at least this much closer than the camera's lead
 
 
-def inpath_radar_track(tracks: dict[int, Track], v_ego: float, path, beyond_d: float):
+def inpath_radar_track(tracks: dict[int, Track], v_ego: float, path, beyond_d: float, skip=()):
   """inpathradar-se (driver 2026-12-22, A7 14:28:49-56: 'it felt like it wanted to accelerate into the car ahead').
   The camera put the lead 10 m too far (38-43 m) while the radar tracked it straight ahead at 28 -> 12 m, braking;
   match_vision_to_track's distance check then rejected the radar and the planner followed the camera's distance
@@ -248,9 +280,9 @@ def inpath_radar_track(tracks: dict[int, Track], v_ego: float, path, beyond_d: f
     return None
   best = None
   for c in tracks.values():
-    if not (0.75 < c.dRel < beyond_d - INPATH_CLOSER_M) or c.cnt < INPATH_MIN_CNT or c.vLead < INPATH_MIN_V:
+    if not (0.75 < c.dRel < beyond_d - INPATH_CLOSER_M) or c.cnt < INPATH_MIN_CNT or getattr(c, "v_top", c.vLead) < INPATH_MIN_V:
       continue
-    if abs(-c.yRel - float(np.interp(c.dRel, px, py))) > INPATH_LAT_M:
+    if not abs(-c.yRel - float(np.interp(c.dRel, px, py))) <= INPATH_LAT_M or getattr(c, "identifier", -1) in skip:      # NaN: no path
       continue
     if best is None or c.dRel < best.dRel:
       best = c
@@ -259,7 +291,8 @@ def inpath_radar_track(tracks: dict[int, Track], v_ego: float, path, beyond_d: f
 
 def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capnp._DynamicStructReader,
              model_v_ego: float, lead_prob: float, low_speed_override: bool = True,
-             vision_filter: "VisionLeadFilter | None" = None, path=None) -> dict[str, Any]:
+             vision_filter: "VisionLeadFilter | None" = None, path=None, keep=None, skip=()) -> dict[str, Any]:
+  """keep: radar track of the lead the camera confirmed a moment ago. skip: tracks still in the lane we move to."""
   # Determine leads, this is where the essential logic happens
   if len(tracks) > 0 and ready and lead_prob > .5:
     track = match_vision_to_track(v_ego, lead_msg, tracks)
@@ -276,12 +309,20 @@ def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capn
   if lead_dict['status'] and path is not None and ready:
     # inpathradar-se: a closer moving radar car in our path beats the camera's (or a farther matched) lead
     try:
-      c = inpath_radar_track(tracks, v_ego, path, float(lead_dict['dRel']))
+      c = inpath_radar_track(tracks, v_ego, path, float(lead_dict['dRel']), skip)
     except Exception:
       c = None
     if c is not None:
       lead_dict = c.get_RadarState(lead_prob)
       vision_lead_active = False
+  if not lead_dict['status'] and keep in tracks and path is not None and ready:
+    # keeplead-se: the camera lost the car (glare, spray), the radar still has it straight ahead
+    try:
+      c = tracks[keep]
+      if inpath_radar_track({keep: c}, v_ego, path, 1e3) is not None:
+        lead_dict = c.get_RadarState(lead_prob)
+    except Exception:
+      pass
   if vision_filter is not None and not vision_lead_active:
     # radarless2pnw: this slot isn't being supplied by the vision-only path this tick (radar took
     # over, or there's no lead at all) -- reset so stale filter state can't leak into a future lead.
@@ -322,6 +363,7 @@ class RadarD:
     self.vision_only = False
     self._radar_ok_n = 0
     self._vision_only_n = 0
+    self._keep, self._keep_t = None, -1e9        # keeplead-se
 
   def _update_vision_only(self, errors) -> None:
     reasons = radar_fallback_reasons(errors)
@@ -398,12 +440,22 @@ class RadarD:
         path = None
       lead_one = get_lead(self.v_ego, self.ready, lead_tracks, leads_v3[0], model_v_ego,
                           self.lead_prob_filters[0].x, low_speed_override=True,
-                          vision_filter=self.vision_lead_filters[0], path=path)
+                          vision_filter=self.vision_lead_filters[0], path=path,
+                          keep=self._keep if self.current_time - self._keep_t < KEEP_S else None, skip=self._other_lane())
+      if lead_one["status"] and lead_one["radar"] and self.lead_prob_filters[0].x > 0.5:
+        self._keep, self._keep_t = lead_one["radarTrackId"], self.current_time
       self.radar_state.leadOne = self._uss_front(lead_one)
       self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, lead_tracks, leads_v3[1], model_v_ego,
                                            self.lead_prob_filters[1].x, low_speed_override=False,
                                            vision_filter=self.vision_lead_filters[1])
     self._adjlane_shadow(sm, lead_tracks)
+
+  def _other_lane(self):
+    """Tracks in the lane we are moving to, until we are over the line: not ours to brake for yet (unless very near)."""
+    adj = getattr(self, "_adj", None)
+    if adj is None or self.current_time - getattr(adj, "not_ours_t", -1e9) > 0.3:
+      return ()
+    return adj.not_ours
 
   def _side_publish(self) -> None:
     """sideradar-se: the live cut-in / lane-change target (adjlane) to the planner via the mem param SideRadar,
@@ -445,6 +497,9 @@ class RadarD:
     """adjlane-se: shadow log of neighbour-lane radar objects (cut-in warning, lane-change target lane). File only,
     10 Hz, never touches radarState. Any error turns it off for the rest of the drive."""
     if getattr(self, "_adj_off", False) or not lead_tracks or self.v_ego < 8.0:
+      if getattr(self, "_side_had", False):                # no radar any more: what it said last is worth nothing
+        self._side_had = False
+        self._side_mem.put_nonblocking("SideRadar", {"t": -1e9})
       return
     self._adj_n = getattr(self, "_adj_n", 0) + 1
     if self._adj_n % 2:

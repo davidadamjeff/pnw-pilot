@@ -16,7 +16,8 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import Longi
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import get_T_FOLLOW  # tightfollow2pnw v2
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan
-from openpilot.selfdrive.controls.lib.softfollow_se import BrakeGuard, SoftFollow, cruise_brake
+from openpilot.selfdrive.controls.lib.softfollow_se import BOOST_NEED, LCB_LEAD_A, LCB_NEED, BrakeGuard, RawNeed, SoftFollow, cruise_brake, \
+                                                               needed_decel
 from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCController  # vtsc
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller import SpeedAdjustController  # speedadjust2pnw
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle  # standstillsoft2pnw
@@ -91,6 +92,7 @@ class LongitudinalPlanner:
     self.pass_hold = PassHold()   # passhold-se
     self._pass_holding = False    # on the last tick
     self.brake_guard = BrakeGuard()
+    self.raw_need = RawNeed()                    # rawneed-se
     self._lead_need = (0.0, 0.0)  # brakeveto-se: (accel the leads allow, m/s^2 of braking they need)
     self.vtsc = VTSCController(CP)   # vtsc: curve speed control, default OFF (behavior-neutral)
     self.speedadjust = SpeedAdjustController(CP)   # speedadjust2pnw: limit-drop + police cruise cap, default OFF
@@ -206,6 +208,7 @@ class LongitudinalPlanner:
     accel_clip = [ACCEL_MIN, get_max_accel(v_ego)]
     steer_angle_without_offset = sm['carState'].steeringAngleDeg - sm['liveParameters'].angleOffsetDeg
     accel_clip = limit_accel_in_turns(v_ego, steer_angle_without_offset, accel_clip, self.CP)
+    turn_clip = accel_clip[1]
 
     # standstillsoft2pnw: gentle the accel CEILING out of a standstill so a follow-launch behind a
     # departing lead is a soft ramp, not a ~2.0 m/s^2 lurch (the red-light "lurch forward" fix). REDUCE-
@@ -258,26 +261,6 @@ class LongitudinalPlanner:
           accel_clip[1] = min(accel_clip[1], self.side_cap)
     except Exception:
       self.side_cap = None
-    # lcboost-se: left lane change into an empty / faster lane -> gentle gas already before moving out
-    self.side_boost = None
-    try:
-      if self._side_on and not sm['carState'].gasPressed:
-        self.side_boost = self.veh.side_radar_boost(self._side_mem.get("SideRadar"), v_ego, v_cruise,
-                                                    sm['radarState'].leadOne, time.monotonic())
-        # brakeveto-se: the left side must be free, no other limit may ask for less, and it holds for both leads
-        # (and only while we do want out to the left now: the side radar's word may be half a second old)
-        cs, meta = sm['carState'], sm['modelV2'].meta
-        out_left = cs.leftBlinker or (str(meta.laneChangeState) in ("laneChangeStarting", "laneChangeFinishing") and
-                                      str(meta.laneChangeDirection) == "left")
-        if force_slow_decel or not out_left or cs.rightBlinker or cs.leftBlindspot or (self.side_cap is not None and self.side_cap <= 0.0) or \
-           (self.side_boost is not None and
-            self.veh.side_radar_boost(self._side_mem.get("SideRadar"), v_ego, v_cruise, sm['radarState'].leadTwo, time.monotonic()) is None):
-          self.side_boost = None
-        if self.side_boost is not None:
-          accel_clip[1] = max(accel_clip[1], self.side_boost)
-    except Exception:
-      self.side_boost = None
-
     if reset_state:
       self.v_desired_filter.x = v_ego
       # Clip aEgo to cruise limits to prevent large accelerations when becoming active
@@ -307,6 +290,12 @@ class LongitudinalPlanner:
 
     if force_slow_decel:
       v_cruise = 0.0
+
+    self.side_boost = self._left_gas(sm, v_ego, v_cruise, force_slow_decel, reset_state, turn_clip)   # after every speed cap
+    if not self.allow_throttle:
+      self.side_boost = None
+    if self.side_boost is not None:
+      accel_clip[1] = max(accel_clip[1], self.side_boost)
 
     # xtra-se: Xtra = Aggressive's personality slot + a shorter highway gap, but Standard's smoothness.
     self._xtra_tick += 1
@@ -357,13 +346,17 @@ class LongitudinalPlanner:
       sm['carState'].vEgo,
       get_T_FOLLOW(personality) if t_follow_override is None else t_follow_override,
       dt=self.dt,
+      a_lead=float(sm['radarState'].leadOne.aLeadK) if lead_plan is not None and lead_plan.status else 0.0,
     )
+    if reset_state:                       # not driving: no short gap to carry along
+      self.veh.lane_change_t_reset()
+      lc_t = None
     if lc_t is not None:
       t_follow_override = lc_t
     self._t_follow_used = get_T_FOLLOW(personality) if t_follow_override is None else float(t_follow_override)  # softapproach-se
     self.mpc.update(radar_plan, v_cruise, personality=sm['selfdriveState'].personality,
                      t_follow_override=t_follow_override,
-                     stop_shift=self.veh.stop_shift(xtra))  # flow-se
+                     stop_shift=self.veh.stop_shift(xtra, v_ego))  # flow-se
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)
@@ -434,8 +427,19 @@ class LongitudinalPlanner:
           output_a_target_mpc = max(output_a_target_mpc, -0.3)
     except Exception:
       pass
-    lead_now = radar_plan.leadOne
-    self.brake_guard.seen(lead_limits, self._lead_need[1], self.dt, float(lead_now.dRel) if lead_now.status else 1e3, track_id(lead_now))
+    # rawneed-se: what the unfiltered leads need is never hidden by the far-lead and lane-change filters above
+    raw_need = 0.0
+    try:
+      if sm.alive['radarState']:
+        raw_need = self.raw_need.update((sm['radarState'].leadOne, sm['radarState'].leadTwo), v_ego, self.dt)
+    except Exception:
+      self.raw_need = RawNeed()
+    self._lead_need = (self._lead_need[0], max(self._lead_need[1], raw_need))
+    lead_limits = lead_limits or raw_need >= BOOST_NEED
+    two = [(float(q.dRel) if q.status else 1e3, track_id(q)) for q in (radar_plan.leadOne, radar_plan.leadTwo)]
+    if self.soft_follow[1].need > self.soft_follow[0].need:
+      two.reverse()                                                # the one that needs most first
+    self.brake_guard.seen(lead_limits, self._lead_need[1], self.dt, *two[0], other=two[1])
     self._pass_holding = SOFT_FOLLOW_ON and self._pass_hold(sm, radar_plan, v_ego)
     if self._pass_holding:  # passhold-se: no speed dip before we are out
       output_a_target_mpc = max(output_a_target_mpc, a_raw, 0.0)
@@ -446,7 +450,7 @@ class LongitudinalPlanner:
     if getattr(self, "side_boost", None) is not None:              # lcboost-se
       output_a_target_mpc = max(output_a_target_mpc, self.side_boost)
     if SOFT_FOLLOW_ON:                                             # brakeveto-se: last word when a lead needs real braking
-      output_a_target_mpc = self.brake_guard.update(float(output_a_target_mpc), a_raw, *self._lead_need, lead_limits, self.dt)
+      output_a_target_mpc = self.brake_guard.update(float(output_a_target_mpc), a_raw, *self._lead_need, lead_limits, self.dt, raw_need)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
@@ -459,6 +463,10 @@ class LongitudinalPlanner:
       output_a_target = output_a_target_mpc
       self.output_should_stop = output_should_stop_mpc
 
+    down = 0.15 if self.side_cap is not None or rc_cap is not None else 0.05       # a car cutting in: off the gas at once
+    accel_clip[1] = max(accel_clip[1], self.prev_accel_clip[1] - down)
+    if down > 0.05:
+      self.prev_accel_clip[1] = min(self.prev_accel_clip[1], accel_clip[1] + 0.05)
     for idx in range(2):
       accel_clip[idx] = np.clip(accel_clip[idx], self.prev_accel_clip[idx] - 0.05, self.prev_accel_clip[idx] + 0.05)
     self.output_a_target = np.clip(output_a_target, accel_clip[0], accel_clip[1])
@@ -506,6 +514,34 @@ class LongitudinalPlanner:
         cloudlog.exception(f"softfollow failed ({type(e).__name__}) -- the MPC brakes alone")
         self._sf_err_t = time.monotonic()
       return a_mpc
+
+  def _left_gas(self, sm, v_ego: float, v_cruise: float, slow: bool, off: bool, turn_clip: float):
+    """lcboost-se: left lane change into an empty / faster lane -> gentle gas already before moving out; None = none.
+    v_cruise is the lowest of the set speed and every curve / map / limit cap, turn_clip the ceiling in a bend."""
+    try:
+      if not self._side_on or off or slow or sm['carState'].gasPressed or not (sm.alive['radarState'] and sm.valid['radarState']):
+        return None
+      rs, info, now = sm['radarState'], self._side_mem.get("SideRadar"), time.monotonic()
+      # brakeveto-se: the left side must be free, no other limit may ask for less, and it holds for both leads
+      # (and only while we do want out to the left now: the side radar's word may be half a second old)
+      cs, meta = sm['carState'], sm['modelV2'].meta
+      out_left = cs.leftBlinker or (str(meta.laneChangeState) in ("laneChangeStarting", "laneChangeFinishing") and
+                                    str(meta.laneChangeDirection) == "left")
+      back = cs.steeringPressed and cs.steeringTorque < 0.0                        # the driver steers against it
+      if not out_left or back or cs.rightBlinker or cs.leftBlindspot or (self.side_cap is not None and self.side_cap <= 0.0):
+        return None
+      a = self.veh.side_radar_boost(info, v_ego, v_cruise, rs.leadOne, now)
+      if a is None or self.veh.side_radar_boost(info, v_ego, v_cruise, rs.leadTwo, now) is None:
+        return None
+      # abortable: the lead we leave has not begun to slow, and may still brake at LCB_LEAD_A a second from now
+      for sf, q in zip(self.soft_follow, (rs.leadOne, rs.leadTwo), strict=True):
+        if q.status and (sf.slowing(float(q.vLeadK)) or needed_decel(v_ego + a, float(q.dRel) + float(q.vLeadK) - v_ego, float(q.vLeadK),
+                                                                     LCB_LEAD_A, 8.0) >= LCB_NEED):
+          return None
+      a = min(a, turn_clip)
+      return a if a > 0.05 else None
+    except Exception:
+      return None
 
   def _pass_hold(self, sm, radar_plan, v_ego: float) -> bool:
     try:

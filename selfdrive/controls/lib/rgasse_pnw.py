@@ -19,6 +19,9 @@ AUTO_S = 6.0                # s: the suggestion applies by itself after this, if
 OFFSET_M = 0.60             # m to the side (default step)
 STEPS = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]   # m, the driver's +/- steps (saved in RgOffset)
 LINE_MARGIN = -0.15         # m between the body and the lane line: negative = may cross it by up to 15 cm
+SIDE_AUTO = 0.8             # m free on that side before it starts by itself
+LIMIT_SLACK = 0.25          # m past line_limit: the outermost position is meant to be just over the line
+SIDE_BACK = 0.22
 SIDE_MIN = 0.3              # m: never move closer than this to anything the ultrasonics see on that side
 RATE_IN = 0.10              # m/s
 RATE_OUT = 0.10             # m/s
@@ -99,7 +102,10 @@ class Rettungsgasse:
           elif s == "S" and self.state == "off":          # rgpos-se: reopened from the minimised card
             self.state, self.side, self.since, self.no_auto = "suggest", None, now, True
         elif self.state == "suggest" and self.sug is not None and not self.no_auto and now - self.since >= AUTO_S:
-          self.state, self.side = "active", self.sug
+          # still a queue, still the same side, and nothing beside us there: else keep waiting (the driver can always tap)
+          near = side_dist[0] if self.sug == "L" else side_dist[1]
+          if queued and suggest_side(left_room, right_room)[0] == self.sug and near >= SIDE_AUTO:
+            self.state, self.side = "active", self.sug
     target = 0.0
     if self.state != "active":
       self._latch = None
@@ -119,8 +125,11 @@ class Rettungsgasse:
       target = -m if self.side == "L" else m
       # ultrasonics: stop moving out once something on that side is within SIDE_MIN (hold, never pull further)
       d = side_dist[0] if self.side == "L" else side_dist[1]
-      if d < SIDE_MIN and abs(target) > abs(self.offset):
-        target = self.offset
+      if d < SIDE_MIN:                                     # hold; much nearer (it moves in on us): back off as well
+        back = abs(self.offset) if d >= SIDE_BACK else max(abs(self.offset) - (SIDE_MIN - d), 0.0)
+        target = min(abs(target), back) * (-1.0 if self.side == "L" else 1.0)
+      if have_w and abs(target) > line_limit + LIMIT_SLACK:   # the lane got narrower than when it was worked out
+        target = max(line_limit + LIMIT_SLACK, 0.0) * (-1.0 if self.side == "L" else 1.0)
     rate = RATE_IN if abs(target) > abs(self.offset) else RATE_OUT
     self.offset += float(np.clip(target - self.offset, -rate * dt, rate * dt))
     return self.offset

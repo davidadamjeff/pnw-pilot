@@ -56,7 +56,8 @@ class UssFrontLead:
       self._prev, self.active = None, False
       return lead
     if self._prev is None or t_fc - self._prev[0] > 1.0:
-      self._prev, self._vrel = (t_fc, fc), 0.0
+      self._prev = (t_fc, fc)
+      self._vrel = max(-5.0, min(5.0, float(lead.get("vRel", 0.0)))) if lead.get("status") else 0.0   # first echo
     elif t_fc - self._prev[0] > 0.05:
       raw = (fc - self._prev[1]) / (t_fc - self._prev[0])
       self._vrel += USS_V_ALPHA * (max(-5.0, min(5.0, raw)) - self._vrel)
@@ -66,6 +67,11 @@ class UssFrontLead:
     if not believable or radar_ok:
       self.active = False
       return lead
+    if lead.get("status") and float(lead.get("dRel", 0.0)) < fc - USS_CLOSER_M:
+      self.active = False                              # the camera's car is nearer than the echo: never move a lead away
+      return lead
+    if v_ego < 0.5:
+      self._last_lead_t = now                          # standing behind it: it is there until the sensor says otherwise
     self.active = True
     v_lead = max(0.0, v_ego + self._vrel)
     return {

@@ -22,6 +22,7 @@ from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.controls.lib.uss_pnw import UltrasonicSides, blindspot as uss_blindspot  # ussassist-se
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.selfdrive.car.gear_park import GearParkWriter
+from openpilot.selfdrive.car.radar_age_se import RadarAge
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle
 
 REPLAY = "REPLAY" in os.environ
@@ -132,6 +133,7 @@ class Car:
     self.CS_prev = car.CarState.new_message()
     self.initialized_prev = False
 
+    self._radar_se_age = RadarAge()
     self.last_actuators_output = structs.CarControl.Actuators()
 
     self.params = Params()
@@ -569,9 +571,12 @@ class Car:
     radar_se = (not self.CP.radarUnavailable) and self.CP.carFingerprint in RADAR_SE_CARS
     if radar_se:
       self._radar_se_frame = getattr(self, "_radar_se_frame", 0) + 1
-      if RD is not None:
-        self._radar_se_last = RD
-      RD = getattr(self, "_radar_se_last", None) if self._radar_se_frame % 5 == 0 else None
+      RD, silent = self._radar_se_age.update(RD, time.monotonic())
+      if self._radar_se_frame % 5 != 0:
+        RD = None
+      elif silent:
+        RD = structs.RadarData()                            # silent radar: say so, and radard uses the camera
+        RD.errors.canError = True
     if RD is not None:
       tracks_msg = messaging.new_message('liveTracks')
       tracks_msg.valid = True if radar_se else not any(RD.errors.to_dict().values())

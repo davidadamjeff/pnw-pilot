@@ -15,7 +15,7 @@ Pure: no params, no clock."""
 import math
 from collections import deque
 
-from openpilot.selfdrive.controls.lib.lcguard_pnw import track_id
+from openpilot.selfdrive.controls.lib.lcguard_pnw import SAME_D, SAME_V, track_id
 
 STOP_GAP = 4.5                                    # m, planned; lands at 1.6-2.2 m after a lead's -2..-3 (driver: ~2 m)
 LEAST_T_V = (20.0 / 3.6, 50.0 / 3.6, 80.0 / 3.6)  # m/s
@@ -103,7 +103,18 @@ JUMP_S, JUMP_NEED = 1.5, 1.2                       # s, m/s^2 needed when the le
 VETO_NEED = (1.1, 1.7)                             # m/s^2 needed: nothing .. all of it
 BOOST_NEED = 0.6                                   # m/s^2 needed: no gas before moving out from here on
 HARD_NEED, HARD_LOST_S = 1.2, 1.5                  # a lead that needed this much is still there for a while when it vanishes
+LCB_LEAD_A, LCB_NEED, LCB_SLOWING = -3.3, 3.2, 0.15   # m/s^2, m/s^2, m/s: gas before moving out must still allow this
+ESC_MORE = 0.6                                     # m/s^2 at most on top of the soft braking
+ESC_DV, ESC_A, ESC_NEED = (0.1, 0.16), -3.3, (2.7, 3.1)   # share of our speed, m/s^2, m/s^2
 LET_GO = 1.5                                       # m/s^3: no floor lets go of a brake faster than this
+RAW_VETO = (1.2, 2.0)                              # m/s^2 of RawNeed: nothing .. all of it is braked at once
+RAW_HOLD = 4.5                                     # s the lead is taken to go on braking as it does
+STEP_V = 2.5                                       # m/s in one tick
+GHOST_S = 1.2                                      # s
+HIT_GAP, HIT_T = 2.5, 0.3                          # m, s: RawNeed keeps this much, whatever the comfort rules want
+NEED_JERK = 5.0                                    # m/s^3: how fast that braking may build up
+GAS_UP = 2.5                                       # m/s^3: nor does the gas come faster than this after a brake
+GONE_SOFTEN = 2.5                                  # m/s^3: the car braked for has gone, another one is ahead: let go this fast
 
 
 class BrakeGuard:
@@ -111,27 +122,37 @@ class BrakeGuard:
   def __init__(self) -> None:
     self.lost = 0.0                               # s left of a hard-braked-for lead that vanished
     self.hard = (0.0, -1)                         # its distance and radar track
+    self.slow_gas = False                         # after a real brake the gas comes back gently
     self.out = 0.0
 
-  def seen(self, lead: bool, need: float, dt: float, d: float = 0.0, tid: int = -1) -> None:
-    """Every tick, before update(). lead: a lead limits now; need: the braking it needs; d, tid: its distance and track."""
+  def seen(self, lead: bool, need: float, dt: float, d: float = 0.0, tid: int = -1, other=None) -> None:
+    """Every tick, before update(). lead: a lead limits now; need: the braking it needs; d, tid: distance and track of
+    the lead that needs most; other: (d, tid) of the second lead, if there is one."""
     if lead and need >= HARD_NEED:
       self.lost, self.hard = HARD_LOST_S, (d, tid)
       return
-    same = tid == self.hard[1] if tid >= 0 and self.hard[1] >= 0 else d < self.hard[0] + 5.0
+    same = any(i == self.hard[1] if i >= 0 and self.hard[1] >= 0 else x < self.hard[0] + 5.0
+               for x, i in ((d, tid), *((other,) if other else ())))
     self.lost = 0.0 if lead and same else max(self.lost - dt, 0.0)     # a calm car further ahead does not replace it
 
   def gas_ok(self, lead: bool, need: float) -> bool:
     return self.lost <= 0.0 and (need < BOOST_NEED or not lead)
 
-  def update(self, out: float, a_raw: float, a_lead: float, need: float, lead: bool, dt: float) -> float:
-    """out after every floor -> the final word. a_raw: the MPC's own accel."""
+  def update(self, out: float, a_raw: float, a_lead: float, need: float, lead: bool, dt: float, raw: float = 0.0) -> float:
+    """out after every floor -> the final word. a_raw: the MPC's own accel. raw: RawNeed."""
     if lead:
       out = brake_veto(out, a_lead, need)
+    if raw > RAW_VETO[0]:                         # the MPC builds up hard braking slowly: be ahead of it
+      ahead = max(-raw, self.out - NEED_JERK * dt)
+      out = min(out, out + (ahead - out) * interp(raw, RAW_VETO, (0.0, 1.0)))
     if self.lost > 0.0 and not (lead and need >= HARD_NEED):
       out = min(out, a_raw, 0.0)
     if out < 0.0 or self.out < 0.0:
       out = min(out, max(a_raw, self.out + LET_GO * dt))
+    if out > 0.0:
+      out = min(out, max(self.out, 0.0) + GAS_UP * dt) if self.slow_gas else out
+      self.slow_gas = self.slow_gas and out > self.out + 1e-3
+    self.slow_gas = self.slow_gas or out < -0.5
     self.out = out
     return out
 
@@ -154,6 +175,8 @@ class SoftFollow:
     self.out = None
     self.need = 0.0
     self._jump = 0.0                              # s left
+    self._gone = False                            # the car braked for has left, this one is further ahead
+    self._vl = 0.0
     self._id = -1                                 # radar track
 
   def lead_decel(self, vl: float, al: float) -> float:
@@ -166,14 +189,21 @@ class SoftFollow:
     sure = interp(-al, FIRM, (0.0, 1.0))
     return min(al * sure, max(al, real))
 
+  def slowing(self, vl: float) -> bool:
+    """The lead has lost speed over the last TREND_S."""
+    return bool(self._v) and max(v for _, v in self._v) - vl > LCB_SLOWING
+
   def _watch(self, d: float, vl: float, dt: float, tid: int = -1) -> None:
     self._t += dt
     known = tid >= 0 and self._id >= 0
-    if self._d is not None and (tid != self._id if known else abs(d - self._d) > max(4.0, 0.1 * d)):   # another car
+    if self._d is not None and (tid != self._id and not (abs(d - self._d) < SAME_D and abs(vl - self._vl) < SAME_V) if known else abs(d - self._d) > max(4.0, 0.1 * d)):   # another car
       self._v.clear()
+      self._gone = d > self._d + 4.0
       if d > self._d + 4.0 and self.need >= JUMP_NEED and self._jump <= 0.0:
         self._jump = JUMP_S
-    self._d, self._id = d, tid
+    elif self._d is not None and abs(vl - self._vl) > STEP_V:                            # no car brakes like that: a new estimate
+      self._v.clear()
+    self._d, self._id, self._vl = d, tid, vl
     self._v.append((self._t, vl))
     while len(self._v) > 1 and self._v[1][0] <= self._t - TREND_S:
       self._v.popleft()
@@ -212,6 +242,9 @@ class SoftFollow:
     else:
       floor = -need * (1.0 + MARGIN)
       floor += (min(a_mpc, floor) - floor) * interp(need, NEED_FULL, (0.0, 1.0))
+    if v_ego - vl > ESC_DV[0] * v_ego and floor > a_mpc:             # closing in: softly only while a hard brake of the lead stays survivable
+      hard = contact_need(v_ego, d, max(vl, 0.0), ESC_A, HOLD_HI)
+      floor += max(a_mpc - floor, -ESC_MORE) * interp(hard, ESC_NEED, (0.0, 1.0)) * interp((v_ego - vl) / v_ego, ESC_DV, (0.0, 1.0))
     if d < least_gap(v_ego) and v_ego > 8.0 and vl < v_ego + 1.0:
       floor = min(floor, -RESTORE_A)
     floor = min(floor, cruise_brake(v_cruise, v_ego))
@@ -221,10 +254,72 @@ class SoftFollow:
     if a > 0.0 and vl < v_ego + 1.0:                      # no gas we would have to brake away again
       a = min(a, max(0.0, GAS_K * (vl - v_ego) + GAS_G * (d - wanted) / max(v_ego, 5.0)))
     if self.out is not None and a > self.out and self.out < 0.0:       # let go of the brake gently
-      a = min(a, self.out + SOFTEN * dt)
+      a = min(a, self.out + (GONE_SOFTEN if self._gone and self._jump <= 0.0 and need < COAST else SOFTEN) * dt)
     if v_ego < MIN_V:
       a = a_mpc
     self.out = a
     if self._jump > 0.0:
       self.need = math.inf                        # and no lane-change floor may let go of it either (brake_veto)
     return a
+
+
+def contact_need(v: float, d: float, vl: float, al: float, hold: float) -> float:
+  """Softest constant decel (m/s^2, 0..3.5) that never comes nearer than HIT_GAP + HIT_T * v. Not comfort: contact."""
+  def ok(b: float) -> bool:
+    x, ve, w, t = d, v, vl, 0.0
+    while t < 2.0 * HORIZON:
+      if x < min(HIT_GAP + HIT_T * ve, 0.9 * d):
+        return False
+      if ve <= 0.0:
+        return True
+      v2, w2 = max(ve - b * DT, 0.0), max(w + (al if t < hold else 0.0) * DT, 0.0)
+      x += 0.5 * (w + w2 - ve - v2) * DT
+      if w2 >= v2 and t >= hold:
+        return x >= min(HIT_GAP + HIT_T * v2, 0.9 * d)
+      ve, w, t = v2, w2, t + DT
+    return True
+  if ok(0.0):
+    return 0.0
+  if not ok(3.5):
+    return 3.5
+  lo, hi = 0.0, 3.5
+  for _ in range(7):
+    mid = 0.5 * (lo + hi)
+    lo, hi = (lo, mid) if ok(mid) else (mid, hi)
+  return hi
+
+
+class RawNeed:
+  """rawneed-se: the braking the leads need as radar and camera report them, before any filter of ours. The lead's decel is
+  taken from its own speed (the false spikes in lane changes leave the speed unchanged). A car we were braking hard for and
+  that is suddenly not seen is still there for GHOST_S: it goes on as it did."""
+  def __init__(self) -> None:
+    self._sf = (SoftFollow(), SoftFollow())
+    self._ghost = None                             # [s left, distance, speed, decel, track]
+
+  def update(self, leads, v_ego: float, dt: float) -> float:
+    worst, now = 0.0, []
+    for sf, lead in zip(self._sf, leads, strict=True):
+      sf.idle(lead, dt)
+      if not sf._v:
+        continue
+      d, vl = float(lead.dRel), max(float(lead.vLeadK), 0.0)
+      t0, v0 = sf._v[0]
+      span = sf._t - t0
+      al = min((vl - v0) / span, 0.0) if span >= 0.5 * TREND_S else 0.0
+      al = max(al, -4.0) if al < -0.3 else 0.0
+      need = contact_need(v_ego, d, vl, al, interp(-al, HOLD_A, (HOLD_LO, RAW_HOLD)))
+      now.append((need, d, vl, al, track_id(lead)))
+      worst = max(worst, need)
+    g = self._ghost
+    if g is not None:
+      g[0], g[1], g[2] = g[0] - dt, g[1] + (g[2] - v_ego) * dt, max(g[2] + g[3] * dt, 0.0)
+      back = any((i == g[4] if i >= 0 and g[4] >= 0 else False) or d < g[1] + max(4.0, 0.1 * g[1]) for _, d, _, _, i in now)
+      if g[0] <= 0.0 or back:
+        self._ghost = g = None
+    if now and max(now)[0] >= RAW_VETO[0] and (g is None or max(now)[0] >= HARD_NEED):
+      _, d, vl, al, i = max(now)
+      self._ghost = [GHOST_S, d, vl, al, i]
+    elif g is not None:
+      worst = max(worst, contact_need(v_ego, max(g[1], 0.5), g[2], g[3], interp(-g[3], HOLD_A, (HOLD_LO, RAW_HOLD))))
+    return worst

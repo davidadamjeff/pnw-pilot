@@ -20,7 +20,7 @@ NOTHING_CM = 500
 STALE_S = 0.5
 
 BLINDSPOT_M = 2.5
-BLINDSPOT_MIN_V = 15.0           # m/s
+BLINDSPOT_MIN_V = 8.0            # m/s, below openpilot's lowest lane-change speed (a 50 km/h motorway queue counts too)
 
 LEAN_MIN_V = 50 / 3.6            # m/s
 CAR_HALF_WIDTH = 0.98            # m, Model S body
@@ -62,12 +62,17 @@ class UltrasonicSides:
   def __init__(self) -> None:
     self.hist = {(a, i): deque(maxlen=5) for a in (USS_FRONT, USS_REAR) for i in range(5)}
     self.t_last = -1e9
+    self.t_addr: dict[int, float] = {}
 
   def update(self, can_list, now: float) -> None:
     for _, frames in can_list:
       for f in frames:
         addr, dat, src = f[0], f[1], f[2]
         if src == 0 and (addr == USS_FRONT or addr == USS_REAR) and len(dat) >= 6:
+          if now - self.t_addr.get(addr, -1e9) > STALE_S:           # each bumper ages on its own
+            for i in range(5):
+              self.hist[(addr, i)].clear()
+          self.t_addr[addr] = now
           for i, d in enumerate(decode(dat)):
             self.hist[(addr, i)].append(d)
           self.t_last = now
@@ -81,7 +86,8 @@ class UltrasonicSides:
   def sides(self, now: float) -> dict | None:
     if now - self.t_last > STALE_S:
       return None
-    r = self._robust
+    def r(addr, i):
+      return self._robust(addr, i) if now - self.t_addr.get(addr, -1e9) <= STALE_S else NOTHING_CM / 100.0
     return {
       "lf": min(r(USS_FRONT, 0), r(USS_FRONT, 1)),
       "rf": min(r(USS_FRONT, 3), r(USS_FRONT, 4)),

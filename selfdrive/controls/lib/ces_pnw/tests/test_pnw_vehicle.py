@@ -1,6 +1,9 @@
 """Capability-view tests — PnwVehicle maps cars to features (no fingerprint checks in feature code)."""
 import json
 import math
+import types
+
+import pytest
 
 from cereal import log
 from openpilot.selfdrive.controls.lib import pnw_vehicle as pv
@@ -627,11 +630,44 @@ def test_lane_change_lateral_caps_and_resets():
   lat, v = pv.LaneChangeLateral(), 33.0
   k = 0.0
   for _ in range(500):                                   # model asks for 3 m/s^2 sideways
-    k = lat.update(True, v, 3.0 / v ** 2, k, 0.01)
+    k = lat.update(True, v, 3.0 / v ** 2, k, 0.01, road=0.0)
   assert abs(k * v ** 2 - 0.9) < 1e-6
-  k1 = lat.update(True, v, 0.0, 0.0, 0.01)                # jerk limit: one 10 ms step
-  assert abs(k1) < 1e-9
+  k1 = lat.update(True, v, 0.0, k, 0.01, road=0.0)        # jerk limit: one 10 ms step
+  assert abs((k - k1) * v ** 2 - 0.015) < 1e-6
   assert lat.update(False, v, 0.5, 0.0, 0.01) == 0.5 and lat.ref is None
+
+
+@pytest.mark.parametrize("seen", [True, False])
+def test_a_bend_in_the_road_is_followed_during_a_lane_change(seen):
+  lat, v, k = pv.LaneChangeLateral(), 30.0, 2.0 / 900.0
+  for i in range(300):                                    # the road swings from +2 to -2 m/s^2 within a second
+    road = max(2.0 - 0.04 * i, -2.0) / v ** 2
+    k = lat.update(True, v, road, k, 0.01, road=road if seen else None)
+    if i == 200:
+      assert k * v ** 2 < (-1.8 if seen else -1.0)
+  assert k * v ** 2 < -1.8
+
+
+def test_lane_curvature_from_the_lines():
+  x = [i * 2.0 for i in range(33)]
+  right = [types.SimpleNamespace(x=x, y=[o + 0.5 * q * q / 500.0 for q in x]) for o in (-5.4, -1.8, 1.8, 5.4)]
+  assert abs(pv.lane_curvature(right, [0.9] * 4, 30.0) - 1 / 500.0) < 1e-6
+  assert pv.lane_curvature(right, [0.9, 0.2, 0.2, 0.9], 30.0) is None
+  assert pv.lane_curvature(None, None, 30.0) is None
+
+
+def test_no_short_gap_is_accepted_behind_a_braking_lead():
+  veh, v = _tesla(), 30.0
+  lead = FakeLead(d_rel=24.0)
+  t0 = veh.lane_change_t_follow(True, lead, v, 1.25, dt=0.05)
+  assert t0 < 0.7
+  t1 = t0
+  for _ in range(40):
+    t1 = veh.lane_change_t_follow(True, FakeLead(d_rel=20.0), v, 1.25, dt=0.05, a_lead=-3.0)
+  assert t1 > t0 + 0.25
+  veh.lane_change_t_reset()
+  assert veh.lane_change_t_follow(False, lead, v, 1.25, dt=0.05) is None
+  assert pv.PnwVehicle.stop_shift(True, 30.0) == 0.0
 
 
 def test_lane_change_roll_floor():

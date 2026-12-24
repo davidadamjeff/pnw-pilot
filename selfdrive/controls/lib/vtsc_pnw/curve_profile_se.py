@@ -38,6 +38,7 @@ NOW_LAT_MIN = 1.0          # m/s^2 sideways: below this the curve we are in does
 LC_MIN_V = 70.0 / 3.6      # m/s
 LC_NEAR_S = 2.0            # s
 LC_FAR_S = 4.5             # s
+LC_LAT_MAX = 3.0           # m/s^2: no lane change bends this hard, so it is the road
 LC_HOLD_S = 2.0            # s after the blinker/lane change ended
 NOW_TAU = 0.3              # s, filter on the measured sideways accel
 BAND = 0.3                 # m/s, no rise for less than this
@@ -107,7 +108,7 @@ class CurveProfile:
         continue
       if not moving_over:
         k = k / (1.0 - town * (1.0 - interp(d / ve, SEEN_T, SEEN)))
-      elif d < LC_NEAR_S * ve:
+      elif d < LC_NEAR_S * ve and k * ve * ve < LC_LAT_MAX:
         k = min(k, goes_on)
       v = curve_speed(k, scale)
       if v < 80.0:

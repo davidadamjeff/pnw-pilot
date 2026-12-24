@@ -15,7 +15,7 @@ from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.coopsteer_pnw import CoopSteerShadow, telemetry_fields as coop_telemetry_fields
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, lat_accel_limit, MIN_SPEED
-from openpilot.selfdrive.controls.lib.pnw_vehicle import LaneChangeLateral  # lcsmooth-se
+from openpilot.selfdrive.controls.lib.pnw_vehicle import LaneChangeLateral, lane_curvature  # lcsmooth-se
 from openpilot.selfdrive.controls.lib.uss_pnw import LeanAway, LeanSteer, CurveBias, CAR_HALF_WIDTH  # ussassist-se, curvebias-se
 from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, LINE_MARGIN as RG_LINE_MARGIN  # rgasse-se
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle
@@ -118,6 +118,7 @@ class Controls:
     # hatch is the UI toggle, not this constructor. Tuning is a hot-reloaded JSON file, not Params.
     self.lane_centering = LaneCenteringController()
     self.lc_lateral = LaneChangeLateral()  # lcsmooth-se
+    self._lc_road = None
     self.lean = LeanAway()                 # ussassist-se
     self.lean_steer = LeanSteer()
     self.curve_bias = CurveBias()           # curvebias-se
@@ -319,7 +320,7 @@ class Controls:
         self._road_context = ""
     try:
       oz = model_v2.orientationRate.z
-      curv_ahead = max((float(z) for z in oz[:15]), key=abs, default=0.0) / max(CS.vEgo, 1.0)   # signed, + = right
+      curv_ahead = max((float(oz[i]) for i in range(min(len(oz), 15))), key=abs, default=0.0) / max(CS.vEgo, 1.0)   # signed, + = right
     except Exception:
       curv_ahead = 0.0
     s = (self._uss_sides if self._uss_on else None) or {}
@@ -517,7 +518,7 @@ class Controls:
       lines_ok = len(ll) > 2 and len(probs) > 2 and probs[1] > 0.5 and probs[2] > 0.5 and len(ll[1].y) and len(ll[2].y)
       ly, ry = (float(ll[1].y[0]), float(ll[2].y[0])) if lines_ok else (None, None)
       lines_ok = bool(lines_ok) and 2.6 < ry - ly < 4.6
-      lean_on = CC.latActive and model_v2.meta.laneChangeState == LaneChangeState.off and not (CS.leftBlinker or CS.rightBlinker)
+      lean_on = CC.latActive and self.sm.all_checks(['modelV2']) and not CS.steeringPressed and model_v2.meta.laneChangeState == LaneChangeState.off and not (CS.leftBlinker or CS.rightBlinker)
       rg_out = self.rgasse.state == "active" or abs(self.rgasse.offset) > 0.01   # rgasse-se: works at queue speeds
       lean_k = self.lean_steer.update(self.lane_centering.dynamic_offset if lean_on else 0.0, CS.vEgo, ly, ry,
                                       lines_ok and lean_on, DT_CTRL, min_v=1.0 if rg_out else 10.0)
@@ -547,8 +548,12 @@ class Controls:
     # lcsmooth-se: gentler sideways motion while the model changes lanes.
     lc_active = CC.latActive and model_v2.meta.laneChangeState in (LaneChangeState.laneChangeStarting,
                                                                     LaneChangeState.laneChangeFinishing)
+    if lc_active and self.sm.updated['modelV2']:                    # lcroad-se: a bend in the road is not the lane change
+      self._lc_road = lane_curvature(model_v2.laneLines, model_v2.laneLineProbs, CS.vEgo) if self.sm.valid['modelV2'] else None
+    elif not lc_active:
+      self._lc_road = None
     new_desired_curvature = self.lc_lateral.update(lc_active, CS.vEgo, new_desired_curvature,
-                                                   self.desired_curvature, DT_CTRL)
+                                                   self.desired_curvature, DT_CTRL, road=self._lc_road)
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
     lat_delay = self.sm["liveDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
