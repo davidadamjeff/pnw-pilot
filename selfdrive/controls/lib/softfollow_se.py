@@ -33,7 +33,7 @@ CRIT_T = 0.55                                     # s, + STOP_GAP: not planned b
 CRIT_KEEP = 0.9                                   # ... and when already below: keep this share of the gap we have
 RESTORE_A = 0.25                                  # m/s^2, to reopen a gap below least_gap when not closing
 SOFTEN = 0.8                                      # m/s^3, how fast braking is let go
-CRUISE_K, CRUISE_A = 1.5, -1.2                    # 1/s, m/s^2: braking toward the cruise / curve speed is not softened
+CRUISE_K, CRUISE_A = 1.5, -1.35                   # 1/s, m/s^2: braking toward the cruise / curve speed is not softened
 HORIZON, DT = 8.0, 0.2
 
 

@@ -19,6 +19,12 @@ LCG_CONFIRM_S = 1.5       # s a hard lead decel must persist to be believed
 LCG_MIN_GAP = 0.8         # s
 LCG_MIN_TTC = 4.0         # s
 LCG_MIN_V = 15.0          # m/s
+# lcguard2-se (2026-12-24, closed-loop test with a lead lost for 1 s in the middle of a lane change): losing the track
+# restarted the 1.5 s confirmation, so real -3 m/s^2 braking stayed hidden and we hit at 19 km/h instead of stopping.
+# The false spikes leave the lead's SPEED almost unchanged, so a real speed drop is proof enough, also across a gap.
+LCG_DROP_V = 2.5          # m/s the lead has slowed within LCG_DROP_S: the deceleration is real
+LCG_DROP_S = 3.0          # s
+LCG_LOST_S = 1.5          # s a lost track keeps its history
 
 OT_MIN_V = 15.0           # m/s
 OT_MIN_T = 0.8            # s gap kept to the car being overtaken
@@ -57,20 +63,31 @@ class _RadarView:
 class _Clamp:
   def __init__(self) -> None:
     self.hard_s = 0.0
+    self.lost_s = 0.0
+    self.v_ref = 0.0          # this car's recent top speed, forgotten at LCG_DROP_V per LCG_DROP_S
+    self.d = None             # its last distance
 
   def a_lead(self, lead, v_ego: float, in_window: bool, dt: float) -> float | None:
     """Replacement aLeadK, or None to keep the lead as it is."""
     try:
       if lead is None or not bool(lead.status):
-        self.hard_s = 0.0
+        self.lost_s += dt
+        if self.lost_s >= LCG_LOST_S:
+          self.hard_s = self.v_ref = 0.0
+          self.d = None
         return None
       d, vl, al = _f(lead.dRel), _f(lead.vLead), _f(lead.aLeadK)
     except (AttributeError, TypeError, ValueError):
       return None
     if not all(math.isfinite(x) for x in (d, vl, al)):
       return None
+    if self.d is not None and abs(d - self.d) > max(5.0 + 5.0 * self.lost_s, 0.1 * d):   # another car: no speed history
+      self.v_ref = 0.0
+    self.d, self.lost_s = d, 0.0
+    self.v_ref = max(self.v_ref - LCG_DROP_V / LCG_DROP_S * dt, vl)
     self.hard_s = self.hard_s + dt if al < LCG_A_CLAMP else 0.0
-    if not in_window or v_ego < LCG_MIN_V or al >= LCG_A_CLAMP or self.hard_s >= LCG_CONFIRM_S:
+    if not in_window or v_ego < LCG_MIN_V or al >= LCG_A_CLAMP or self.hard_s >= LCG_CONFIRM_S or \
+       self.v_ref - vl > LCG_DROP_V:
       return None
     gap = (d - STOP_DISTANCE) / max(v_ego, 1.0)
     closing = v_ego - vl

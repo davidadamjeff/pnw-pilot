@@ -41,6 +41,10 @@ LC_FAR_S = 4.5             # s
 LC_HOLD_S = 2.0            # s after the blinker/lane change ended
 NOW_TAU = 0.3              # s, filter on the measured sideways accel
 BAND = 0.3                 # m/s, no rise for less than this
+# curvekeep-se (2026-12-24, closed-loop test): when the camera lost a curve for 1 s just before it, the cap rose at once
+# and we went in 10-13 km/h too fast (3.8 instead of 2.6 m/s^2 sideways). A confirmed curve ahead is now remembered.
+KEEP_S = 1.5               # s a confirmed curve is kept after the camera stopped seeing it
+KEEP_GONE = 0.5            # "stopped seeing it": less than this share of its curvature is left ahead
 
 
 def interp(x: float, xs, ys) -> float:
@@ -77,6 +81,7 @@ class CurveProfile:
     self._free = True                                             # nothing limited on the last tick
     self.lat = 0.0
     self._asks = deque()
+    self._kept = None                                             # [curvature, distance, curve speed, age] of that curve
     self._t = 0.0
     self.bind = (0.0, -1.0, float('inf'), "none")                 # curvature, distance, curve speed, who
 
@@ -116,6 +121,24 @@ class CurveProfile:
         point(k, d, v, d - C.APEX_FINISH_S * v_ego, "map")
     return best, bind
 
+  def _keep(self, want, bind, v_ego, curvs, pen, lane_change, dt):
+    kept = self._kept
+    if kept is not None:
+      kept[1] -= v_ego * dt
+      kept[3] += dt
+      if kept[3] > KEEP_S or kept[1] <= 0.0 or lane_change or len(curvs) == 0:
+        kept = self._kept = None
+    if bind[3] == "vis" and bind[1] > 0.0 and (kept is None or bind[0] >= KEEP_GONE * kept[0]):
+      # confirmed = the cap already follows it (every tick for CONFIRM_S)
+      if self.bind[3] in ("vis", "kept"):
+        self._kept = [bind[0], bind[1], bind[2], 0.0]
+    elif kept is not None:
+      v = max(kept[2] - pen, C.V_MIN)
+      w = math.sqrt(v * v + 2.0 * B * max(kept[1] - LEAD_S * v_ego, 0.0))
+      if w < want:
+        return w, (kept[0], kept[1], kept[2], "kept")
+    return want, bind
+
   def update(self, v_ego: float, v_cruise: float, curvs, dists, lat_now: float, scale: float, dt: float,
              pen: float = 0.0, map_pt=None, drop: float = DROP, lane_change: bool = False) -> float:
     """The cap (m/s), <= v_cruise. curvs/dists: the camera path (empty = camera off). lat_now: measured sideways accel.
@@ -124,6 +147,7 @@ class CurveProfile:
     lat_now = abs(lat_now) if math.isfinite(lat_now) else 0.0
     self.lat += (lat_now - self.lat) * min(1.0, dt / NOW_TAU)
     want, bind = self._want(v_ego, curvs, dists, scale, pen, map_pt, lane_change)
+    want, bind = self._keep(want, bind, v_ego, curvs, pen, lane_change, dt)
     self._t += dt
     self._asks.append((self._t, want))
     while len(self._asks) > 1 and self._asks[1][0] <= self._t - CONFIRM_S + 1e-6:

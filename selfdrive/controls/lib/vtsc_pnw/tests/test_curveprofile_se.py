@@ -145,3 +145,49 @@ def test_controller_uses_it_and_falls_back(monkeypatch):
   c.cap({'modelV2': m}, v, v)                       # the apex states take over, no exception out of plannerd
   assert c._tele_prof == "err" and 0.0 < c.msg["vTarget"] <= v
   assert VC.CURVE_PROFILE_ON
+
+
+# --- curvekeep-se ---
+
+def _approach(lost=(9e9, 9e9), k_far=1 / 130, v=25.0, start=120.0, seconds=3.0, lost_k=0.0, **kw):
+  """Constant speed towards a curve; the camera sees lost_k instead of it between lost[0] and lost[1] s. Returns caps."""
+  p, out = CP.CurveProfile(), []
+  for n in range(int(seconds / DT)):
+    t = n * DT
+    d = [v * q for q in TI]
+    k = lost_k if lost[0] <= t < lost[1] else k_far
+    out.append(p.update(v, v, [k if x + v * t > start else 0.0 for x in d], d, 0.0, 1.0, DT, **kw))
+  return p, out
+
+
+def test_confirmed_curve_survives_a_short_loss():
+  _, seen = _approach()
+  p, lost = _approach(lost=(1.5, 2.5))
+  assert max(abs(a - b) for a, b in zip(seen, lost, strict=True)) < 0.6
+
+
+def test_kept_curve_is_forgotten():
+  p, caps = _approach(lost=(1.5, 99.0), start=200.0, k_far=1 / 60, seconds=6.0)
+  assert caps[int(1.4 / DT)] < 24.0                # it did limit
+  assert p.bind[3] == "none" and caps[-1] > caps[int(2.9 / DT)]
+
+
+def test_a_gentler_look_at_the_same_curve_is_believed():
+  p, _ = _approach(lost=(1.5, 99.0), lost_k=1 / 200)
+  assert p.bind[3] != "kept"
+
+
+def test_one_odd_frame_is_never_kept():
+  p = CP.CurveProfile()
+  d = [25.0 * q for q in TI]
+  p.update(25.0, 25.0, [0.0 if x < 50 else 1 / 60 for x in d], d, 0.0, 1.0, DT)
+  for _ in range(20):
+    assert p.update(25.0, 25.0, [0.0] * 33, d, 0.0, 1.0, DT) == 25.0
+
+
+def test_camera_off_or_lane_change_drops_it():
+  for kw in ({"lane_change": True}, {}):
+    p, _ = _approach(seconds=1.5)
+    d = [25.0 * q for q in TI]
+    p.update(25.0, 25.0, [] if not kw else [0.0] * 33, [] if not kw else d, 0.0, 1.0, DT, **kw)
+    assert p._kept is None

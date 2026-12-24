@@ -826,7 +826,7 @@ class VTSCController:
       lane_change=self._moving_over(model, now))
     k, d, v, who = self._profile.bind
     self._tele_prof = who
-    if who == "vis":                                       # the screen's camera line shows the speed that limits
+    if who in ("vis", "kept"):                              # the screen's camera line shows the speed that limits
       self._tele_vis_k, self._tele_vis_d, self._tele_vis_v = float(k), float(d), float(v)
     if self._applied >= v_cruise - 0.1:
       self._state = "idle"
