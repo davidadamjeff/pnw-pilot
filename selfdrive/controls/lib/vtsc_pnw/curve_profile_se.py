@@ -44,6 +44,7 @@ BAND = 0.3                 # m/s, no rise for less than this
 # curvekeep-se (2026-12-24, closed-loop test): when the camera lost a curve for 1 s just before it, the cap rose at once
 # and we went in 10-13 km/h too fast (3.8 instead of 2.6 m/s^2 sideways). A confirmed curve ahead is now remembered.
 KEEP_S = 1.5               # s a confirmed curve is kept after the camera stopped seeing it
+KEEP_SHARPER = 2.0         # m/s: a curve this much slower than the kept one needs its own confirmation
 KEEP_GONE = 0.5            # "stopped seeing it": less than this share of its curvature is left ahead
 
 
@@ -81,6 +82,7 @@ class CurveProfile:
     self._free = True                                             # nothing limited on the last tick
     self.lat = 0.0
     self._asks = deque()
+    self._sharper = 0.0                                           # s the camera has seen a clearly sharper one than kept
     self._kept = None                                             # [curvature, distance, curve speed, age] of that curve
     self._t = 0.0
     self.bind = (0.0, -1.0, float('inf'), "none")                 # curvature, distance, curve speed, who
@@ -134,7 +136,8 @@ class CurveProfile:
         kept = self._kept = None
     if bind[3] == "vis" and bind[1] > 0.0 and (kept is None or bind[0] >= KEEP_GONE * kept[0]):
       # confirmed = the cap already follows it (every tick for CONFIRM_S)
-      if self.bind[3] in ("vis", "kept"):
+      self._sharper = self._sharper + dt if kept is not None and bind[2] < kept[2] - KEEP_SHARPER else 0.0
+      if self.bind[3] in ("vis", "kept") and (self._sharper <= 0.0 or self._sharper >= CONFIRM_S):
         self._kept = [bind[0], bind[1], bind[2], 0.0]
     elif kept is not None:
       w = math.sqrt(kept[2] * kept[2] + 2.0 * B * max(kept[1] - LEAD_S * v_ego, 0.0))

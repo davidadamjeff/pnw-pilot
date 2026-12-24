@@ -174,3 +174,15 @@ def test_a_floor_lets_go_of_the_brake_gently():
   g.update(-2.0, -2.0, -2.0, 1.0, True, DT)
   assert g.update(-0.15, -2.0, -0.15, 1.0, True, DT) == pytest.approx(-2.0 + SF.LET_GO * DT)
   assert g.update(-0.15, 0.2, -0.15, 0.0, True, DT) == -0.15          # the MPC itself has let go
+
+
+def test_a_calm_car_further_ahead_does_not_replace_the_one_that_vanished():
+  g = SF.BrakeGuard()
+  g.seen(True, 2.5, DT, 28.0, 4)
+  g.update(-2.0, -2.0, -2.0, 2.5, True, DT)
+  g.seen(False, 0.0, DT)
+  g.update(0.6, 0.3, 0.0, 0.0, False, DT)
+  g.seen(True, 0.0, DT, 63.0, 9)
+  assert not g.gas_ok(True, 0.0) and g.update(0.6, 0.3, 0.6, 0.0, True, DT) <= 0.0
+  g.seen(True, 0.0, DT, 30.0, 4)                       # the same car, and it is fine now
+  assert g.gas_ok(True, 0.0)

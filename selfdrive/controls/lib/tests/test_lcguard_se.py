@@ -70,3 +70,11 @@ def test_a_new_radar_track_does_not_inherit_the_speed_history():
   for _ in range(10):
     step(g, NONE)
   assert step(g, NS(status=True, dRel=73., vLead=30., aLeadK=-3., radar=True, radarTrackId=8)).aLeadK == LCG_A_CLAMP
+
+
+def test_a_track_that_comes_back_is_still_known():
+  g = LaneChangeLeadGuard()
+  for i, n, d, v in ((5, 20, 50., 29.), (9, 25, 75., 28.)):
+    for _ in range(n):
+      step(g, NS(status=True, dRel=d, vLead=v, aLeadK=0., radar=True, radarTrackId=i), v_ego=29.)
+  assert step(g, NS(status=True, dRel=48., vLead=22.5, aLeadK=-3., radar=True, radarTrackId=5), v_ego=29.).aLeadK == -3.

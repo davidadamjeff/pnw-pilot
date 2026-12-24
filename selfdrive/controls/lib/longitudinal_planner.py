@@ -21,7 +21,7 @@ from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCContro
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller import SpeedAdjustController  # speedadjust2pnw
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle  # standstillsoft2pnw
 from openpilot.selfdrive.controls.lib.leadloss_pnw import LeadLossHoldShadow  # leadloss2pnw (shadow)
-from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, overtake_floor, FarLeadFilter, CalmFollow, RightLaneCoast, PassHold  # lcguard-se, overtake-se, farlead-se, calmfollow-se, rightcoast-se, passhold-se
+from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, track_id, overtake_floor, FarLeadFilter, CalmFollow, RightLaneCoast, PassHold  # lcguard-se, overtake-se, farlead-se, calmfollow-se, rightcoast-se, passhold-se
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params  # xtra-se
@@ -434,7 +434,8 @@ class LongitudinalPlanner:
           output_a_target_mpc = max(output_a_target_mpc, -0.3)
     except Exception:
       pass
-    self.brake_guard.seen(lead_limits, self._lead_need[1], self.dt)
+    lead_now = radar_plan.leadOne
+    self.brake_guard.seen(lead_limits, self._lead_need[1], self.dt, float(lead_now.dRel) if lead_now.status else 1e3, track_id(lead_now))
     self._pass_holding = SOFT_FOLLOW_ON and self._pass_hold(sm, radar_plan, v_ego)
     if self._pass_holding:  # passhold-se: no speed dip before we are out
       output_a_target_mpc = max(output_a_target_mpc, a_raw, 0.0)

@@ -110,21 +110,26 @@ class BrakeGuard:
   """What the lane-change floors and the gas before moving out may do to the braking the leads need (planner output)."""
   def __init__(self) -> None:
     self.lost = 0.0                               # s left of a hard-braked-for lead that vanished
+    self.hard = (0.0, -1)                         # its distance and radar track
     self.out = 0.0
 
-  def seen(self, lead: bool, need: float, dt: float) -> None:
-    """Every tick, before update(). lead: a lead limits now; need: the braking it needs."""
-    self.lost = max(self.lost - dt, 0.0) if not lead else HARD_LOST_S if need >= HARD_NEED else 0.0
+  def seen(self, lead: bool, need: float, dt: float, d: float = 0.0, tid: int = -1) -> None:
+    """Every tick, before update(). lead: a lead limits now; need: the braking it needs; d, tid: its distance and track."""
+    if lead and need >= HARD_NEED:
+      self.lost, self.hard = HARD_LOST_S, (d, tid)
+      return
+    same = tid == self.hard[1] if tid >= 0 and self.hard[1] >= 0 else d < self.hard[0] + 5.0
+    self.lost = 0.0 if lead and same else max(self.lost - dt, 0.0)     # a calm car further ahead does not replace it
 
   def gas_ok(self, lead: bool, need: float) -> bool:
-    return need < BOOST_NEED if lead else self.lost <= 0.0
+    return self.lost <= 0.0 and (need < BOOST_NEED or not lead)
 
   def update(self, out: float, a_raw: float, a_lead: float, need: float, lead: bool, dt: float) -> float:
     """out after every floor -> the final word. a_raw: the MPC's own accel."""
     if lead:
       out = brake_veto(out, a_lead, need)
-    elif self.lost > 0.0:
-      out = min(out, a_raw)
+    if self.lost > 0.0 and not (lead and need >= HARD_NEED):
+      out = min(out, a_raw, 0.0)
     if out < 0.0 or self.out < 0.0:
       out = min(out, max(a_raw, self.out + LET_GO * dt))
     self.out = out

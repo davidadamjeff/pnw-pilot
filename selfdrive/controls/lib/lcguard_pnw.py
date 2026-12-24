@@ -25,6 +25,7 @@ LCG_MIN_V = 15.0          # m/s
 LCG_DROP_V = 2.5          # m/s the lead has slowed within LCG_DROP_S: the deceleration is real
 LCG_DROP_S = 3.0          # s
 LCG_RADAR_S = 0.3         # s a hard decel must persist on one and the same radar track (the spikes are the camera's)
+LCG_SEEN_S = 3.0          # s a radar track's top speed is remembered while another one is the lead (it may come back)
 LCG_LOST_S = 1.5          # s a lost track keeps its history
 
 OT_MIN_V = 15.0           # m/s
@@ -77,9 +78,12 @@ class _Clamp:
     self.d = None             # its last distance
     self.id = -1              # its radar track
     self.same_s = 0.0         # s of hard decel on that track
+    self.t = 0.0
+    self.seen: dict[int, tuple[float, float]] = {}   # radar track -> (when, recent top speed)
 
   def a_lead(self, lead, v_ego: float, in_window: bool, dt: float) -> float | None:
     """Replacement aLeadK, or None to keep the lead as it is."""
+    self.t += dt
     try:
       if lead is None or not bool(lead.status):
         self.lost_s += dt
@@ -96,11 +100,16 @@ class _Clamp:
     known = tid >= 0 and self.id >= 0
     if (known and tid != self.id) or (not (known and tid == self.id) and self.d is not None and
                                       abs(d - self.d) > max(5.0 + 5.0 * self.lost_s, 0.1 * d)):   # another car: no speed history
-      self.v_ref = 0.0
+      when, top = self.seen.get(tid, (-1e9, 0.0))
+      self.v_ref = top - LCG_DROP_V / LCG_DROP_S * (self.t - when) if self.t - when < LCG_SEEN_S else 0.0
     self.same_s = self.same_s + dt if known and tid == self.id and al < LCG_A_CLAMP else 0.0
     self.id = tid
     self.d, self.lost_s = d, 0.0
     self.v_ref = max(self.v_ref - LCG_DROP_V / LCG_DROP_S * dt, vl)
+    if tid >= 0:
+      self.seen[tid] = (self.t, self.v_ref)
+      if len(self.seen) > 8:
+        self.seen = {i: x for i, x in self.seen.items() if self.t - x[0] < LCG_SEEN_S}
     self.hard_s = self.hard_s + dt if al < LCG_A_CLAMP else 0.0
     if not in_window or v_ego < LCG_MIN_V or al >= LCG_A_CLAMP or self.hard_s >= LCG_CONFIRM_S or \
        self.v_ref - vl > LCG_DROP_V or self.same_s >= LCG_RADAR_S:

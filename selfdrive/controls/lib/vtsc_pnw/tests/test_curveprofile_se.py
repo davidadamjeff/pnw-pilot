@@ -210,3 +210,11 @@ def test_a_planned_stop_is_not_a_sharp_curve():
   xyz = types.SimpleNamespace
   m = xyz(orientationRate=xyz(z=[0.0, 0.01, 0.08], t=[0.0, 1.0, 2.0]), velocity=xyz(x=[30.0, 15.0, 0.0]), position=xyz(x=[0.0, 22.0, 40.0]))
   assert max(curvatures_from_model(m)[0]) < 0.001
+
+
+def test_one_odd_sharp_frame_does_not_replace_the_kept_curve():
+  p, _ = _approach(k_far=1 / 200, seconds=1.0)
+  before = p._kept[2]
+  d = [25.0 * q for q in TI]
+  p.update(25.0, 25.0, [1 / 35 if 60 < x < 75 else 1 / 200 if x > 95 else 0.0 for x in d], d, 0.0, 1.0, DT)
+  assert p._kept[2] == before
