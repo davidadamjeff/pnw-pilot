@@ -15,6 +15,8 @@ Pure: no params, no clock."""
 import math
 from collections import deque
 
+from openpilot.selfdrive.controls.lib.lcguard_pnw import track_id
+
 STOP_GAP = 4.5                                    # m, planned; lands at 1.6-2.2 m after a lead's -2..-3 (driver: ~2 m)
 LEAST_T_V = (20.0 / 3.6, 50.0 / 3.6, 80.0 / 3.6)  # m/s
 LEAST_T = (0.25, 0.5, 0.85)                       # s, + STOP_GAP: 1.05 s at 80, 0.99 s at 120 (German fine: under 0.9 s)
@@ -92,13 +94,41 @@ def needed_decel(v: float, d: float, vl: float, al: float, hold: float) -> float
 
 # leadjump-se (2026-12-24, closed loop): the track jumped to a car further ahead for 1 s while the real lead braked hard.
 # The brake was let go at once and we hit at 5 km/h; the MPC itself keeps most of it. So nothing is softened just then.
-JUMP_S, JUMP_NEED = 1.0, 1.2                       # s, m/s^2 needed when the lead became a car further ahead
+JUMP_S, JUMP_NEED = 1.5, 1.2                       # s, m/s^2 needed when the lead became a car further ahead
 
 
 # brakeveto-se (2026-12-24, second review): the lane-change floors, the lift-off cap and the gas before moving out each look
 # at one lead only. With a second car braking hard ahead of it they held -0.15 (or gas) where -3.5 was needed. From this
 # need on, whatever they say, we brake at least as this rule wants for the worst lead.
-VETO_NEED = (1.6, 2.4)                             # m/s^2 needed: nothing .. all of it
+VETO_NEED = (1.1, 1.7)                             # m/s^2 needed: nothing .. all of it
+BOOST_NEED = 0.6                                   # m/s^2 needed: no gas before moving out from here on
+HARD_NEED, HARD_LOST_S = 1.2, 1.5                  # a lead that needed this much is still there for a while when it vanishes
+LET_GO = 1.5                                       # m/s^3: no floor lets go of a brake faster than this
+
+
+class BrakeGuard:
+  """What the lane-change floors and the gas before moving out may do to the braking the leads need (planner output)."""
+  def __init__(self) -> None:
+    self.lost = 0.0                               # s left of a hard-braked-for lead that vanished
+    self.out = 0.0
+
+  def seen(self, lead: bool, need: float, dt: float) -> None:
+    """Every tick, before update(). lead: a lead limits now; need: the braking it needs."""
+    self.lost = max(self.lost - dt, 0.0) if not lead else HARD_LOST_S if need >= HARD_NEED else 0.0
+
+  def gas_ok(self, lead: bool, need: float) -> bool:
+    return need < BOOST_NEED if lead else self.lost <= 0.0
+
+  def update(self, out: float, a_raw: float, a_lead: float, need: float, lead: bool, dt: float) -> float:
+    """out after every floor -> the final word. a_raw: the MPC's own accel."""
+    if lead:
+      out = brake_veto(out, a_lead, need)
+    elif self.lost > 0.0:
+      out = min(out, a_raw)
+    if out < 0.0 or self.out < 0.0:
+      out = min(out, max(a_raw, self.out + LET_GO * dt))
+    self.out = out
+    return out
 
 
 def brake_veto(out: float, a_lead: float, need: float) -> float:
@@ -119,6 +149,7 @@ class SoftFollow:
     self.out = None
     self.need = 0.0
     self._jump = 0.0                              # s left
+    self._id = -1                                 # radar track
 
   def lead_decel(self, vl: float, al: float) -> float:
     """The lead decel to plan with (<= 0)."""
@@ -130,13 +161,14 @@ class SoftFollow:
     sure = interp(-al, FIRM, (0.0, 1.0))
     return min(al * sure, max(al, real))
 
-  def _watch(self, d: float, vl: float, dt: float) -> None:
+  def _watch(self, d: float, vl: float, dt: float, tid: int = -1) -> None:
     self._t += dt
-    if self._d is not None and abs(d - self._d) > max(4.0, 0.1 * d):   # another car
+    known = tid >= 0 and self._id >= 0
+    if self._d is not None and (tid != self._id if known else abs(d - self._d) > max(4.0, 0.1 * d)):   # another car
       self._v.clear()
-      if d > self._d and self.need >= JUMP_NEED:
+      if d > self._d + 4.0 and self.need >= JUMP_NEED and self._jump <= 0.0:
         self._jump = JUMP_S
-    self._d = d
+    self._d, self._id = d, tid
     self._v.append((self._t, vl))
     while len(self._v) > 1 and self._v[1][0] <= self._t - TREND_S:
       self._v.popleft()
@@ -146,7 +178,7 @@ class SoftFollow:
     self.out = None
     try:
       if lead is not None and bool(lead.status) and math.isfinite(lead.dRel) and math.isfinite(lead.vLeadK):
-        self._watch(float(lead.dRel), float(lead.vLeadK), dt)
+        self._watch(float(lead.dRel), float(lead.vLeadK), dt, track_id(lead))
         self.need = 0.0
         return
     except (AttributeError, TypeError, ValueError):
@@ -165,7 +197,7 @@ class SoftFollow:
       self.reset()
       return a_mpc
     self._jump = max(self._jump - dt, 0.0)
-    self._watch(d, vl, dt)
+    self._watch(d, vl, dt, track_id(lead))
 
     al = self.lead_decel(vl, al)
     self.need = need = needed_decel(v_ego, d, max(vl, 0.0), al, interp(-al, HOLD_A, (HOLD_LO, HOLD_HI)))
@@ -188,4 +220,6 @@ class SoftFollow:
     if v_ego < MIN_V:
       a = a_mpc
     self.out = a
+    if self._jump > 0.0:
+      self.need = math.inf                        # and no lane-change floor may let go of it either (brake_veto)
     return a

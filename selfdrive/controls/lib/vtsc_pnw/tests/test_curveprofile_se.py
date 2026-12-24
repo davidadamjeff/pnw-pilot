@@ -185,12 +185,23 @@ def test_one_odd_frame_is_never_kept():
     assert p.update(25.0, 25.0, [0.0] * 33, d, 0.0, 1.0, DT) == 25.0
 
 
-def test_camera_off_or_lane_change_drops_it():
-  for kw in ({"lane_change": True}, {}):
-    p, _ = _approach(seconds=1.5)
-    d = [25.0 * q for q in TI]
-    p.update(25.0, 25.0, [] if not kw else [0.0] * 33, [] if not kw else d, 0.0, 1.0, DT, **kw)
-    assert p._kept is None
+@pytest.mark.parametrize("empty,blink", [(True, False), (False, True)])
+def test_a_confirmed_curve_survives_empty_model_fields_and_the_blinker(empty, blink):
+  _, seen = _approach(seconds=2.0)
+  p, _ = _approach(seconds=1.5)
+  d = [] if empty else [25.0 * q for q in TI]
+  for _ in range(10):
+    cap = p.update(25.0, 25.0, [0.0] * len(d), d, 0.0, 1.0, DT, lane_change=blink)
+  assert p.bind[3] == "kept" and abs(cap - seen[-1]) < 0.6
+  p.forget()                                       # the camera's curves were switched off
+  assert p._kept is None
+
+
+def test_the_rain_margin_is_not_taken_twice():
+  _, seen = _approach(pen=1.5)
+  _, lost = _approach(lost=(1.5, 2.5), pen=1.5)
+  assert max(abs(a - b) for a, b in zip(seen, lost, strict=True)) < 0.6
+
 
 
 def test_a_planned_stop_is_not_a_sharp_curve():

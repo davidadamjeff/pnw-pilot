@@ -16,7 +16,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import Longi
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import get_T_FOLLOW  # tightfollow2pnw v2
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan
-from openpilot.selfdrive.controls.lib.softfollow_se import SoftFollow, brake_veto, cruise_brake
+from openpilot.selfdrive.controls.lib.softfollow_se import BrakeGuard, SoftFollow, cruise_brake
 from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCController  # vtsc
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller import SpeedAdjustController  # speedadjust2pnw
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle  # standstillsoft2pnw
@@ -90,6 +90,7 @@ class LongitudinalPlanner:
     self._sf_err_t = None
     self.pass_hold = PassHold()   # passhold-se
     self._pass_holding = False    # on the last tick
+    self.brake_guard = BrakeGuard()
     self._lead_need = (0.0, 0.0)  # brakeveto-se: (accel the leads allow, m/s^2 of braking they need)
     self.vtsc = VTSCController(CP)   # vtsc: curve speed control, default OFF (behavior-neutral)
     self.speedadjust = SpeedAdjustController(CP)   # speedadjust2pnw: limit-drop + police cruise cap, default OFF
@@ -264,7 +265,11 @@ class LongitudinalPlanner:
         self.side_boost = self.veh.side_radar_boost(self._side_mem.get("SideRadar"), v_ego, v_cruise,
                                                     sm['radarState'].leadOne, time.monotonic())
         # brakeveto-se: the left side must be free, no other limit may ask for less, and it holds for both leads
-        if sm['carState'].leftBlindspot or (self.side_cap is not None and self.side_cap <= 0.0) or \
+        # (and only while we do want out to the left now: the side radar's word may be half a second old)
+        cs, meta = sm['carState'], sm['modelV2'].meta
+        out_left = cs.leftBlinker or (str(meta.laneChangeState) in ("laneChangeStarting", "laneChangeFinishing") and
+                                      str(meta.laneChangeDirection) == "left")
+        if force_slow_decel or not out_left or cs.rightBlinker or cs.leftBlindspot or (self.side_cap is not None and self.side_cap <= 0.0) or \
            (self.side_boost is not None and
             self.veh.side_radar_boost(self._side_mem.get("SideRadar"), v_ego, v_cruise, sm['radarState'].leadTwo, time.monotonic()) is None):
           self.side_boost = None
@@ -429,15 +434,18 @@ class LongitudinalPlanner:
           output_a_target_mpc = max(output_a_target_mpc, -0.3)
     except Exception:
       pass
+    self.brake_guard.seen(lead_limits, self._lead_need[1], self.dt)
     self._pass_holding = SOFT_FOLLOW_ON and self._pass_hold(sm, radar_plan, v_ego)
     if self._pass_holding:  # passhold-se: no speed dip before we are out
       output_a_target_mpc = max(output_a_target_mpc, a_raw, 0.0)
     if SOFT_FOLLOW_ON:
       output_a_target_mpc = min(output_a_target_mpc, max(a_raw, cruise_brake(v_cruise, v_ego)))
+    if SOFT_FOLLOW_ON and not self.brake_guard.gas_ok(lead_limits, self._lead_need[1]):
+      self.side_boost = None
     if getattr(self, "side_boost", None) is not None:              # lcboost-se
       output_a_target_mpc = max(output_a_target_mpc, self.side_boost)
-    if SOFT_FOLLOW_ON and lead_limits:                             # brakeveto-se: last word when a lead needs real braking
-      output_a_target_mpc = brake_veto(output_a_target_mpc, *self._lead_need)
+    if SOFT_FOLLOW_ON:                                             # brakeveto-se: last word when a lead needs real braking
+      output_a_target_mpc = self.brake_guard.update(float(output_a_target_mpc), a_raw, *self._lead_need, lead_limits, self.dt)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 

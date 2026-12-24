@@ -54,3 +54,19 @@ def test_switch_to_a_slower_car_is_not_a_speed_drop():
 
 def test_close_lead_is_always_believed():
   assert step(LaneChangeLeadGuard(), lead(25., 32., -3.)).aLeadK == -3.
+
+
+def test_hard_braking_on_one_radar_track_is_believed_at_once():
+  g = LaneChangeLeadGuard()
+  car = NS(status=True, dRel=45., vLead=25., aLeadK=-3., radar=True, radarTrackId=7)
+  out = [step(g, car, v_ego=25.).aLeadK for _ in range(8)]
+  assert out[0] == LCG_A_CLAMP and out[-1] == -3.
+
+
+def test_a_new_radar_track_does_not_inherit_the_speed_history():
+  g = LaneChangeLeadGuard()
+  for _ in range(20):
+    step(g, NS(status=True, dRel=70., vLead=33., aLeadK=0., radar=True, radarTrackId=7))
+  for _ in range(10):
+    step(g, NONE)
+  assert step(g, NS(status=True, dRel=73., vLead=30., aLeadK=-3., radar=True, radarTrackId=8)).aLeadK == LCG_A_CLAMP

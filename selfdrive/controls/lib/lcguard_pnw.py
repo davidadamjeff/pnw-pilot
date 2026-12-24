@@ -16,7 +16,7 @@ import math
 LCG_WINDOW_S = 2.0        # s after the lane change ends that the clamp still applies
 LCG_A_CLAMP = -1.0        # m/s^2
 LCG_CONFIRM_S = 1.5       # s a hard lead decel must persist to be believed
-LCG_MIN_GAP = 0.8         # s
+LCG_MIN_GAP = 1.0         # s (0.8 hid real braking at 90 km/h, 28 m: 5 km/h impact; same comfort)
 LCG_MIN_TTC = 4.0         # s
 LCG_MIN_V = 15.0          # m/s
 # lcguard2-se (2026-12-24, closed-loop test with a lead lost for 1 s in the middle of a lane change): losing the track
@@ -24,6 +24,7 @@ LCG_MIN_V = 15.0          # m/s
 # The false spikes leave the lead's SPEED almost unchanged, so a real speed drop is proof enough, also across a gap.
 LCG_DROP_V = 2.5          # m/s the lead has slowed within LCG_DROP_S: the deceleration is real
 LCG_DROP_S = 3.0          # s
+LCG_RADAR_S = 0.3         # s a hard decel must persist on one and the same radar track (the spikes are the camera's)
 LCG_LOST_S = 1.5          # s a lost track keeps its history
 
 OT_MIN_V = 15.0           # m/s
@@ -37,6 +38,14 @@ STOP_DISTANCE = 6.0       # m, long_mpc STOP_DISTANCE
 
 def _f(x) -> float:
   return float(x)
+
+
+def track_id(lead) -> int:
+  """The radar track of a lead, -1 when only the camera sees it (or it is unknown)."""
+  try:
+    return int(lead.radarTrackId) if bool(lead.radar) else -1
+  except (AttributeError, TypeError, ValueError):
+    return -1
 
 
 class _LeadView:
@@ -66,6 +75,8 @@ class _Clamp:
     self.lost_s = 0.0
     self.v_ref = 0.0          # this car's recent top speed, forgotten at LCG_DROP_V per LCG_DROP_S
     self.d = None             # its last distance
+    self.id = -1              # its radar track
+    self.same_s = 0.0         # s of hard decel on that track
 
   def a_lead(self, lead, v_ego: float, in_window: bool, dt: float) -> float | None:
     """Replacement aLeadK, or None to keep the lead as it is."""
@@ -81,13 +92,18 @@ class _Clamp:
       return None
     if not all(math.isfinite(x) for x in (d, vl, al)):
       return None
-    if self.d is not None and abs(d - self.d) > max(5.0 + 5.0 * self.lost_s, 0.1 * d):   # another car: no speed history
+    tid = track_id(lead)
+    known = tid >= 0 and self.id >= 0
+    if (known and tid != self.id) or (not (known and tid == self.id) and self.d is not None and
+                                      abs(d - self.d) > max(5.0 + 5.0 * self.lost_s, 0.1 * d)):   # another car: no speed history
       self.v_ref = 0.0
+    self.same_s = self.same_s + dt if known and tid == self.id and al < LCG_A_CLAMP else 0.0
+    self.id = tid
     self.d, self.lost_s = d, 0.0
     self.v_ref = max(self.v_ref - LCG_DROP_V / LCG_DROP_S * dt, vl)
     self.hard_s = self.hard_s + dt if al < LCG_A_CLAMP else 0.0
     if not in_window or v_ego < LCG_MIN_V or al >= LCG_A_CLAMP or self.hard_s >= LCG_CONFIRM_S or \
-       self.v_ref - vl > LCG_DROP_V:
+       self.v_ref - vl > LCG_DROP_V or self.same_s >= LCG_RADAR_S:
       return None
     gap = (d - STOP_DISTANCE) / max(v_ego, 1.0)
     closing = v_ego - vl
@@ -175,6 +191,7 @@ class PassHold:
     self.t = 0.0
     self.tight = 0.0          # s the last "too close" still counts
     self.tight_d = 0.0        # m, that car's last distance
+    self.tight_id = -1        # and its radar track
 
   def update(self, leads, v_ego: float, blinker_left: bool, blinker_right: bool, blocked_left: bool, changing_left: bool,
              dt: float, raw=()) -> bool:
@@ -184,8 +201,9 @@ class PassHold:
     clear = not bad
     if bad:
       self.tight = PH_LOST_S
-      self.tight_d = min(float(getattr(lead, "dRel", 0.0)) for lead in bad)
-    elif any(getattr(lead, "status", False) and abs(lead.dRel - self.tight_d) < PH_SAME_M for lead in leads):
+      near = min(bad, key=lambda lead: float(getattr(lead, "dRel", 0.0)))
+      self.tight_d, self.tight_id = float(getattr(near, "dRel", 0.0)), track_id(near)
+    elif any(getattr(lead, "status", False) and self._same(lead) for lead in leads):
       self.tight = 0.0                                     # the same car, and it is fine now
     else:
       self.tight = max(self.tight - dt, 0.0)               # it vanished: another car further ahead proves nothing
@@ -194,6 +212,10 @@ class PassHold:
       return False
     self.t = self.t + dt if changing_left else 0.0         # waiting with the blinker on: the whole move is still ahead
     return not blocked_left and clear and self.tight <= 0.0
+
+  def _same(self, lead) -> bool:
+    tid = track_id(lead)
+    return tid == self.tight_id if tid >= 0 and self.tight_id >= 0 else abs(lead.dRel - self.tight_d) < PH_SAME_M
 
   @staticmethod
   def _clear(lead, v: float, t: float) -> bool:

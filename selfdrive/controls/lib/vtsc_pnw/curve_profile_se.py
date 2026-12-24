@@ -121,20 +121,23 @@ class CurveProfile:
         point(k, d, v, d - C.APEX_FINISH_S * v_ego, "map")
     return best, bind
 
-  def _keep(self, want, bind, v_ego, curvs, pen, lane_change, dt):
+  def forget(self) -> None:
+    """The camera's curves are switched off."""
+    self._kept = None
+
+  def _keep(self, want, bind, v_ego, dt):
     kept = self._kept
     if kept is not None:
       kept[1] -= v_ego * dt
       kept[3] += dt
-      if kept[3] > KEEP_S or kept[1] <= 0.0 or lane_change or len(curvs) == 0:
+      if kept[3] > KEEP_S or kept[1] <= 0.0:
         kept = self._kept = None
     if bind[3] == "vis" and bind[1] > 0.0 and (kept is None or bind[0] >= KEEP_GONE * kept[0]):
       # confirmed = the cap already follows it (every tick for CONFIRM_S)
       if self.bind[3] in ("vis", "kept"):
         self._kept = [bind[0], bind[1], bind[2], 0.0]
     elif kept is not None:
-      v = max(kept[2] - pen, C.V_MIN)
-      w = math.sqrt(v * v + 2.0 * B * max(kept[1] - LEAD_S * v_ego, 0.0))
+      w = math.sqrt(kept[2] * kept[2] + 2.0 * B * max(kept[1] - LEAD_S * v_ego, 0.0))
       if w < want:
         return w, (kept[0], kept[1], kept[2], "kept")
     return want, bind
@@ -147,7 +150,7 @@ class CurveProfile:
     lat_now = abs(lat_now) if math.isfinite(lat_now) else 0.0
     self.lat += (lat_now - self.lat) * min(1.0, dt / NOW_TAU)
     want, bind = self._want(v_ego, curvs, dists, scale, pen, map_pt, lane_change)
-    want, bind = self._keep(want, bind, v_ego, curvs, pen, lane_change, dt)
+    want, bind = self._keep(want, bind, v_ego, dt)
     self._t += dt
     self._asks.append((self._t, want))
     while len(self._asks) > 1 and self._asks[1][0] <= self._t - CONFIRM_S + 1e-6:

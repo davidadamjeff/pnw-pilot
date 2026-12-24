@@ -140,3 +140,37 @@ def test_an_idle_lead_needs_nothing():
   assert sf.need > 2.0
   sf.idle(_lead(30.0, 20.0), DT)
   assert sf.need == 0.0
+
+
+def test_after_a_jump_no_floor_may_let_go():
+  s = SF.SoftFollow()
+  for i in range(20):
+    s.update(_lead(28.0, 22.0 - 2.5 * i * DT, -2.5), 22.0, -1.6, 1.4, DT)
+  a = s.update(_lead(48.0, 24.0), 22.0, -1.57, 1.4, DT)
+  assert SF.brake_veto(-0.15, a, s.need) == pytest.approx(-1.57)
+
+
+def test_a_hard_braked_for_lead_that_vanishes_is_not_replaced_by_gas():
+  g = SF.BrakeGuard()
+  g.seen(True, 3.0, DT)
+  assert g.update(-2.5, -2.5, -2.5, 3.0, True, DT) == -2.5
+  for _ in range(int(SF.HARD_LOST_S / DT) - 1):
+    g.seen(False, 3.0, DT)
+    assert not g.gas_ok(False, 3.0)
+    assert g.update(0.6, -1.5, -2.5, 3.0, False, DT) <= -1.5      # the MPC's own braking, not the gas before moving out
+  for _ in range(60):
+    g.seen(False, 0.0, DT)
+    out = g.update(0.6, 0.6, 0.0, 0.0, False, DT)
+  assert g.gas_ok(False, 0.0) and out == 0.6
+
+
+def test_no_gas_toward_a_lead_that_needs_braking():
+  g = SF.BrakeGuard()
+  assert g.gas_ok(True, 0.3) and not g.gas_ok(True, 1.0)
+
+
+def test_a_floor_lets_go_of_the_brake_gently():
+  g = SF.BrakeGuard()
+  g.update(-2.0, -2.0, -2.0, 1.0, True, DT)
+  assert g.update(-0.15, -2.0, -0.15, 1.0, True, DT) == pytest.approx(-2.0 + SF.LET_GO * DT)
+  assert g.update(-0.15, 0.2, -0.15, 0.0, True, DT) == -0.15          # the MPC itself has let go

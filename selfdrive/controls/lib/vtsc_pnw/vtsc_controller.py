@@ -816,6 +816,8 @@ class VTSCController:
   def _profile_cap(self, model, v_ego, v_cruise, k_apex, d_apex, v_curve, dt, now) -> float:
     """curveprofile-se: the camera path + the curve we are in + the map curve that won its checks -> one cap."""
     curvs, dists = ([], []) if self._vision_off else curvatures_from_model(model)
+    if self._vision_off:
+      self._profile.forget()
     by_map = self._tele_curve_win == "map" and d_apex >= 0.0 and v_curve != float('inf')
     drop = self._a_decel_max if self._a_decel_max > C.REGEN_A_DECEL else CURVE_PROFILE_DROP   # sharp late map curve
     prev = self._applied

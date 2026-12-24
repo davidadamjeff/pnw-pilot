@@ -89,3 +89,9 @@ def test_a_gap_is_kept_once_the_speeds_match():
 def test_a_slow_car_in_the_new_lane_stops_the_hold():
   ph = PassHold()
   assert not ph.update((_lead(90.0, 34.0), NONE), 33.0, True, False, False, True, DT, raw=(_lead(30.0, 20.0),))
+
+
+def test_another_radar_track_nearby_does_not_clear_the_lost_one():
+  ph, car = PassHold(), lambda d, v, a, i: types.SimpleNamespace(status=True, dRel=d, vLead=v, aLeadK=a, radar=True, radarTrackId=i)
+  assert not _run((car(26.0, 32.0, -2.5, 3), NONE), n=5, ph=ph)
+  assert not _run((car(34.0, 36.0, 0.0, 4), NONE), n=10, ph=ph)
