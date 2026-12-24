@@ -110,3 +110,15 @@ def test_braking_for_a_curve_is_kept_behind_a_lead(d):
 
 def test_almost_standing_the_mpc_stops():
   assert _hold(5.0, 0.5, 0.0, a_mpc=-0.8) == -0.8
+
+
+def test_a_jump_to_a_car_further_ahead_does_not_let_go_of_a_hard_brake():
+  """leadjump-se: the track may well come back."""
+  def run(al):
+    s = SF.SoftFollow()
+    for i in range(20):
+      s.update(_lead(40.0, 30.0 + al * i * DT, al), 33.0, -0.6, 1.25, DT)
+    out = [s.update(_lead(65.0, 33.0), 33.0, -0.6, 1.25, DT) for _ in range(40)]
+    return out
+  hard = run(-3.0)
+  assert max(hard[:18]) == -0.6 and hard[-1] > -0.3       # the MPC's own braking for a second, then soft again

@@ -15,9 +15,9 @@ Pure: no params, no clock."""
 import math
 from collections import deque
 
-STOP_GAP = 3.4                                    # m, planned; lands at 1.4-3 m after a lead's -2..-3 (driver: ~2 m)
+STOP_GAP = 4.5                                    # m, planned; lands at 1.6-2.2 m after a lead's -2..-3 (driver: ~2 m)
 LEAST_T_V = (20.0 / 3.6, 50.0 / 3.6, 80.0 / 3.6)  # m/s
-LEAST_T = (0.25, 0.5, 0.85)                       # s, + STOP_GAP: 1.00 s at 80, 0.95 s at 120 (German fine: under 0.9 s)
+LEAST_T = (0.25, 0.5, 0.85)                       # s, + STOP_GAP: 1.05 s at 80, 0.99 s at 120 (German fine: under 0.9 s)
 HOLD_A = (0.5, 2.0)                               # m/s^2 lead decel ...
 HOLD_LO, HOLD_HI = 1.5, 8.0                       # s ... is assumed to last this long
 FIRM = (1.0, 2.0)                                 # m/s^2: unconfirmed lead decel counts by 0..1 between these
@@ -90,6 +90,11 @@ def needed_decel(v: float, d: float, vl: float, al: float, hold: float) -> float
   return hi
 
 
+# leadjump-se (2026-12-24, closed loop): the track jumped to a car further ahead for 1 s while the real lead braked hard.
+# The brake was let go at once and we hit at 5 km/h; the MPC itself keeps most of it. So nothing is softened just then.
+JUMP_S, JUMP_NEED = 1.0, 1.2                       # s, m/s^2 needed when the lead became a car further ahead
+
+
 class SoftFollow:
   def __init__(self) -> None:
     self.reset()
@@ -100,6 +105,7 @@ class SoftFollow:
     self._d = None
     self.out = None
     self.need = 0.0
+    self._jump = 0.0                              # s left
 
   def lead_decel(self, vl: float, al: float) -> float:
     """The lead decel to plan with (<= 0)."""
@@ -115,6 +121,8 @@ class SoftFollow:
     self._t += dt
     if self._d is not None and abs(d - self._d) > max(4.0, 0.1 * d):   # another car
       self._v.clear()
+      if d > self._d and self.need >= JUMP_NEED:
+        self._jump = JUMP_S
     self._d = d
     self._v.append((self._t, vl))
     while len(self._v) > 1 and self._v[1][0] <= self._t - TREND_S:
@@ -142,6 +150,7 @@ class SoftFollow:
     if not ok or not all(math.isfinite(x) for x in (d, vl, al, v_ego, a_mpc)):
       self.reset()
       return a_mpc
+    self._jump = max(self._jump - dt, 0.0)
     self._watch(d, vl, dt)
 
     al = self.lead_decel(vl, al)
@@ -155,6 +164,8 @@ class SoftFollow:
     if d < least_gap(v_ego) and v_ego > 8.0 and vl < v_ego + 1.0:
       floor = min(floor, -RESTORE_A)
     floor = min(floor, cruise_brake(v_cruise, v_ego))
+    if self._jump > 0.0:
+      floor = min(floor, a_mpc)
     a = max(a_mpc, floor)
     if a > 0.0 and vl < v_ego + 1.0:                      # no gas we would have to brake away again
       a = min(a, max(0.0, GAS_K * (vl - v_ego) + GAS_G * (d - wanted) / max(v_ego, 5.0)))
