@@ -56,7 +56,7 @@ MARKERS = {
   "selfdrive/controls/lib/pnw_vehicle.py": ["between = lead_v is not None", "_XTRA_T_FOLLOW_HI", "_QS_RESTORE", "def side_radar_boost", "_SR_LC_START_DECEL", "def side_radar_cap", "_XTRA_STOP_SHIFT", "_QS_GAP_T_HI", "def queue_soft_floor", "_CHASE_LEAD_ACCEL_MAX", "citychase-se", "_CHASE_GAS_GAP_S", "_XTRA_T_FOLLOW", "xtra: bool = False", "def lane_change_t_follow", "def chase_accel_cap", "_CHASE_CLOSE_ACCEL", "def soft_approach_floor", "def match_speed_floor", "class LaneChangeLateral", "def lane_change_roll_floor"],
   "selfdrive/controls/radard.py": ["def inpath_radar_track", "path=path,", "self._adjlane_shadow(sm, lead_tracks)", "self._uss_front(lead_one)", "self._side_publish()", "laneChangeStarting", "_V_PRE_TAU", "self.v_pre.update(v_lead)", "def radar_fallback_reasons", "lead_tracks = {} if self.vision_only"],
   "selfdrive/controls/controlsd.py": ["self.lc_lateral.update(", "self.lean_steer.update(", "self._uss_lean(", "self.curve_bias.update(", "DisableCurveLanePos", "self._rgasse_step(", "min_v=1.0 if rg_out"],
-  "selfdrive/car/card.py": ["self._uss_step(can_list, CS)", "self._radar_se_age.update(", "def radar_se_wanted", "_radar_se_frame"],
+  "selfdrive/car/card.py": ["self._uss_step(can_list, CS)", "self._radar_se_age.update(", "attach_brake_after_gas(self.CI.CC)", "def radar_se_wanted", "_radar_se_frame"],
   "selfdrive/controls/lib/rgasse_pnw.py": ["rglatch-se", "POS_OFFSET", "class Rettungsgasse", "def suggest_side"],
   "selfdrive/ui/onroad/ces_status.py": ["self._curves_only_layout()", "compactinfo-se"],
   "selfdrive/ui/soundd.py": ["def soft_chime", "SoftChimes"],

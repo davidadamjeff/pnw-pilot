@@ -20,6 +20,7 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.controls.lib.uss_pnw import UltrasonicSides, blindspot as uss_blindspot  # ussassist-se
+from openpilot.selfdrive.car.brake_after_gas_se import attach as attach_brake_after_gas
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.selfdrive.car.gear_park import GearParkWriter
 from openpilot.selfdrive.car.radar_age_se import RadarAge
@@ -180,6 +181,9 @@ class Car:
     else:
       self.CI, self.CP = CI, CI.CP
       self.RI = RI
+
+    # gasbrake-se: brakes build up at the normal pace again when the driver has just let go of the gas
+    self._gasbrake = attach_brake_after_gas(self.CI.CC) if self.CP.carFingerprint in RADAR_SE_CARS else None
 
     # mads2pnw: alternativeExperience was hardcoded to 0 here, which meant NO alternative-experience
     # bit could ever reach the panda. It is now computed once, at car-init, from the capability view
