@@ -67,3 +67,25 @@ def test_waiting_does_not_shorten_the_look_ahead():
 def test_cruise_and_curve_braking_is_put_back():
   assert cruise_brake(30.0, 29.0) == float('inf')
   assert cruise_brake(20.0, 30.0) == CRUISE_A
+
+
+def test_another_car_further_ahead_does_not_clear_the_one_that_vanished():
+  ph = PassHold()
+  assert not _run((_lead(28.0, 30.0, -3.0), _lead(100.0, 36.0)), n=5, ph=ph)
+  assert not _run((_lead(100.0, 36.0), NONE), n=int(PH_LOST_S / DT) - 1, ph=ph)
+  assert _run((_lead(100.0, 36.0), NONE), n=3, ph=ph)
+
+
+def test_the_same_car_getting_clear_counts_at_once():
+  ph = PassHold()
+  assert not _run((_lead(30.0, 35.5, -1.5), NONE), ph=ph)
+  assert _run((_lead(30.0, 35.5), NONE), ph=ph)
+
+
+def test_a_gap_is_kept_once_the_speeds_match():
+  assert not _run((_lead(45.9, 25.0), NONE), v=33.3, n=60)       # 120 vs 90 km/h: only 4.5 m would have been left
+
+
+def test_a_slow_car_in_the_new_lane_stops_the_hold():
+  ph = PassHold()
+  assert not ph.update((_lead(90.0, 34.0), NONE), 33.0, True, False, False, True, DT, raw=(_lead(30.0, 20.0),))

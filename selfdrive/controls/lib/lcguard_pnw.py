@@ -160,23 +160,35 @@ PH_OUT_S = 4.0            # s from the blinker until we are out of the lane
 PH_MIN_OUT_S = 1.5        # s, always looked ahead at least this far
 PH_GAP_T, PH_GAP_M = 0.5, 3.4   # s, m: the gap left when we are out
 PH_RAW_T = 2.0            # s: nearer than this the unfiltered lead must allow it too (lcguard hides a sudden brake)
+PH_KEEP_T = 0.3           # s: and this much gap must be left once the speeds match
 PH_LOST_S = 1.0           # s: a lead that was too close and drops out of sight is not forgotten at once
-PH_MAX_DECEL = 1.2        # m/s^2: and matching its speed from there must still be this easy (the change may be aborted)
+PH_SAME_M = 10.0          # m: a car this near the last "too close" one is that car
+PH_MAX_DECEL = 1.5        # m/s^2: and matching its speed from there must still be this easy (the change may be aborted)
 
 
 class PassHold:
   """True while the speed may be held (no braking for the leads) because we are moving out to the left."""
   def __init__(self) -> None:
+    self.reset()
+
+  def reset(self) -> None:
     self.t = 0.0
-    self.tight = 0.0
+    self.tight = 0.0          # s the last "too close" still counts
+    self.tight_d = 0.0        # m, that car's last distance
 
   def update(self, leads, v_ego: float, blinker_left: bool, blinker_right: bool, blocked_left: bool, changing_left: bool,
              dt: float, raw=()) -> bool:
     out_s = max(PH_OUT_S - (self.t if changing_left else 0.0), PH_MIN_OUT_S)
-    clear = all(self._clear(lead, v_ego, out_s) for lead in leads)
-    clear = clear and all(self._clear(lead, v_ego, out_s) for lead in raw if lead.status and lead.dRel < PH_RAW_T * v_ego)
-    seen = any(getattr(lead, "status", False) for lead in leads)
-    self.tight = PH_LOST_S if not clear else 0.0 if seen else max(self.tight - dt, 0.0)
+    look = list(leads) + [lead for lead in raw if lead.status and lead.dRel < PH_RAW_T * v_ego]
+    bad = [lead for lead in look if not self._clear(lead, v_ego, out_s)]
+    clear = not bad
+    if bad:
+      self.tight = PH_LOST_S
+      self.tight_d = min(float(getattr(lead, "dRel", 0.0)) for lead in bad)
+    elif any(getattr(lead, "status", False) and abs(lead.dRel - self.tight_d) < PH_SAME_M for lead in leads):
+      self.tight = 0.0                                     # the same car, and it is fine now
+    else:
+      self.tight = max(self.tight - dt, 0.0)               # it vanished: another car further ahead proves nothing
     if not (blinker_left or changing_left) or blinker_right or not math.isfinite(v_ego) or v_ego < OT_MIN_V:
       self.t = 0.0
       return False
@@ -196,7 +208,7 @@ class PassHold:
     vl_end = max(vl + al * t, 0.0)
     left = d + (0.5 * (vl + vl_end) - v) * t - PH_GAP_M
     closing = max(v - vl_end, 0.0)
-    return left >= PH_GAP_T * v and closing * closing <= 2.0 * PH_MAX_DECEL * left
+    return left >= PH_GAP_T * v and closing * closing <= 2.0 * PH_MAX_DECEL * (left - PH_KEEP_T * vl_end)
 
 
 # farlead-se (driver 2026-12-22): the camera-only lead speed is unreliable beyond ~70 m. Logs from the A7: right after

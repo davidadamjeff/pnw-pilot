@@ -135,6 +135,9 @@ def brake_cap_for_apex(v_curve_safe: float, apex_dist: float, v_ego: float,
   return math.sqrt(v_curve_safe * v_curve_safe + 2.0 * a_decel * d_finish)
 
 
+MIN_PATH_V = 2.0          # m/s
+
+
 def curvatures_from_model(model):
   """Extract (curvatures, distances) from modelV2's predicted path, over the FULL horizon up to
   LOOKAHEAD_MAX_S (NOT CES's 3.5 s gate — that short gate was the 'too late' bug at Terwilliger).
@@ -151,6 +154,8 @@ def curvatures_from_model(model):
   n = min(len(orz), len(vx), len(px), len(tb))
   for i in range(n):
     if tb[i] > C.LOOKAHEAD_MAX_S:
+      break
+    if vx[i] < MIN_PATH_V <= vx[0]:                      # zerov-se: the model plans a stop there: yaw rate / ~0 is no curve
       break
     curvs.append(abs(orz[i]) / max(vx[i], 0.1))
     dists.append(max(px[i], 0.0))

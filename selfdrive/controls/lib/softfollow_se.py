@@ -95,6 +95,19 @@ def needed_decel(v: float, d: float, vl: float, al: float, hold: float) -> float
 JUMP_S, JUMP_NEED = 1.0, 1.2                       # s, m/s^2 needed when the lead became a car further ahead
 
 
+# brakeveto-se (2026-12-24, second review): the lane-change floors, the lift-off cap and the gas before moving out each look
+# at one lead only. With a second car braking hard ahead of it they held -0.15 (or gas) where -3.5 was needed. From this
+# need on, whatever they say, we brake at least as this rule wants for the worst lead.
+VETO_NEED = (1.6, 2.4)                             # m/s^2 needed: nothing .. all of it
+
+
+def brake_veto(out: float, a_lead: float, need: float) -> float:
+  """out, or toward the braking a_lead that the leads need. Never softer than out."""
+  if not (math.isfinite(out) and math.isfinite(a_lead)) or a_lead >= out:
+    return out
+  return out + (a_lead - out) * interp(need, VETO_NEED, (0.0, 1.0))
+
+
 class SoftFollow:
   def __init__(self) -> None:
     self.reset()
@@ -134,6 +147,7 @@ class SoftFollow:
     try:
       if lead is not None and bool(lead.status) and math.isfinite(lead.dRel) and math.isfinite(lead.vLeadK):
         self._watch(float(lead.dRel), float(lead.vLeadK), dt)
+        self.need = 0.0
         return
     except (AttributeError, TypeError, ValueError):
       pass

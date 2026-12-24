@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import math
 import time
+from types import SimpleNamespace
 import numpy as np
 
 import cereal.messaging as messaging
@@ -15,7 +16,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import Longi
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import get_T_FOLLOW  # tightfollow2pnw v2
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan
-from openpilot.selfdrive.controls.lib.softfollow_se import SoftFollow, cruise_brake
+from openpilot.selfdrive.controls.lib.softfollow_se import SoftFollow, brake_veto, cruise_brake
 from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCController  # vtsc
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller import SpeedAdjustController  # speedadjust2pnw
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle  # standstillsoft2pnw
@@ -88,6 +89,8 @@ class LongitudinalPlanner:
     self.soft_follow = (SoftFollow(), SoftFollow())   # softfollow-se: lead one, lead two
     self._sf_err_t = None
     self.pass_hold = PassHold()   # passhold-se
+    self._pass_holding = False    # on the last tick
+    self._lead_need = (0.0, 0.0)  # brakeveto-se: (accel the leads allow, m/s^2 of braking they need)
     self.vtsc = VTSCController(CP)   # vtsc: curve speed control, default OFF (behavior-neutral)
     self.speedadjust = SpeedAdjustController(CP)   # speedadjust2pnw: limit-drop + police cruise cap, default OFF
     self.veh = PnwVehicle(CP)   # standstillsoft2pnw: Lightning gentle standstill-launch accel cap (Tesla -> inf)
@@ -218,6 +221,8 @@ class LongitudinalPlanner:
       rs_far = sm['radarState']
     chase_cap = self.veh.chase_accel_cap(rs_far.leadOne if sm.alive['radarState'] else None, v_ego,
                                          getattr(self, "_t_follow_used", 1.45))
+    if chase_cap is not None and self._pass_holding:             # passhold2-se: it coasts (up to -1) for the car we leave
+      chase_cap = max(chase_cap, 0.0)
     if chase_cap is not None:
       accel_clip[1] = min(accel_clip[1], chase_cap)
     # rightcoast-se: right blinker / lane change to the right -> lift off and roll into the (usually slower) lane
@@ -258,6 +263,11 @@ class LongitudinalPlanner:
       if self._side_on and not sm['carState'].gasPressed:
         self.side_boost = self.veh.side_radar_boost(self._side_mem.get("SideRadar"), v_ego, v_cruise,
                                                     sm['radarState'].leadOne, time.monotonic())
+        # brakeveto-se: the left side must be free, no other limit may ask for less, and it holds for both leads
+        if sm['carState'].leftBlindspot or (self.side_cap is not None and self.side_cap <= 0.0) or \
+           (self.side_boost is not None and
+            self.veh.side_radar_boost(self._side_mem.get("SideRadar"), v_ego, v_cruise, sm['radarState'].leadTwo, time.monotonic()) is None):
+          self.side_boost = None
         if self.side_boost is not None:
           accel_clip[1] = max(accel_clip[1], self.side_boost)
     except Exception:
@@ -419,12 +429,15 @@ class LongitudinalPlanner:
           output_a_target_mpc = max(output_a_target_mpc, -0.3)
     except Exception:
       pass
-    if self._pass_hold(sm, radar_plan, v_ego) and SOFT_FOLLOW_ON:  # passhold-se: no speed dip before we are out
+    self._pass_holding = SOFT_FOLLOW_ON and self._pass_hold(sm, radar_plan, v_ego)
+    if self._pass_holding:  # passhold-se: no speed dip before we are out
       output_a_target_mpc = max(output_a_target_mpc, a_raw, 0.0)
     if SOFT_FOLLOW_ON:
       output_a_target_mpc = min(output_a_target_mpc, max(a_raw, cruise_brake(v_cruise, v_ego)))
     if getattr(self, "side_boost", None) is not None:              # lcboost-se
       output_a_target_mpc = max(output_a_target_mpc, self.side_boost)
+    if SOFT_FOLLOW_ON and lead_limits:                             # brakeveto-se: last word when a lead needs real braking
+      output_a_target_mpc = brake_veto(output_a_target_mpc, *self._lead_need)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
@@ -473,8 +486,11 @@ class LongitudinalPlanner:
         a = min(a, self.soft_follow[1].update(radar_plan.leadTwo, v_ego, a_mpc, tf, self.dt, v_cruise))
       else:
         self.soft_follow[1].idle(radar_plan.leadTwo, self.dt)
-      return a if math.isfinite(a) else a_mpc
+      a = a if math.isfinite(a) else a_mpc
+      self._lead_need = (a, max(sf.need for sf in self.soft_follow))
+      return a
     except Exception as e:
+      self._lead_need = (a_mpc, math.inf)
       for sf in self.soft_follow:
         sf.reset()
       if self._sf_err_t is None or time.monotonic() - self._sf_err_t > 60.0:
@@ -487,11 +503,22 @@ class LongitudinalPlanner:
       cs, meta = sm['carState'], sm['modelV2'].meta
       moving = str(meta.laneChangeState) in ("laneChangeStarting", "laneChangeFinishing") and str(meta.laneChangeDirection) == "left"
       raw = sm['radarState']
-      return sm.alive['radarState'] and self.pass_hold.update((radar_plan.leadOne, radar_plan.leadTwo), v_ego, bool(cs.leftBlinker),
+      if not sm.alive['radarState']:
+        self.pass_hold.reset()
+        return False
+      return self.pass_hold.update((radar_plan.leadOne, radar_plan.leadTwo), v_ego, bool(cs.leftBlinker),
                                                               bool(cs.rightBlinker), bool(cs.leftBlindspot), moving, self.dt,
-                                                              raw=(raw.leadOne, raw.leadTwo))
+                                                              raw=(raw.leadOne, raw.leadTwo, *self._new_lane_lead()))
     except Exception:
+      self.pass_hold.reset()
       return False
+
+  def _new_lane_lead(self):
+    """The car ahead in the lane we move to (side radar), as a lead for PassHold; () when there is none."""
+    si = self._side_mem.get("SideRadar") if self._side_on else None
+    if not isinstance(si, dict) or not si.get("lc") or time.monotonic() - float(si.get("t", -1e9)) > 0.5:
+      return ()
+    return (SimpleNamespace(status=True, dRel=float(si["lc"][0]), vLead=float(si["lc"][1]), aLeadK=0.0),)
 
   def _sf_idle(self, radar_plan) -> None:
     try:

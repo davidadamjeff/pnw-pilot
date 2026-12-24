@@ -122,3 +122,21 @@ def test_a_jump_to_a_car_further_ahead_does_not_let_go_of_a_hard_brake():
     return out
   hard = run(-3.0)
   assert max(hard[:18]) == -0.6 and hard[-1] > -0.3       # the MPC's own braking for a second, then soft again
+
+
+def test_brake_veto_only_ever_brakes_more():
+  """brakeveto-se: the last word after every floor that looks at one lead only."""
+  assert SF.brake_veto(-0.15, -3.5, 3.5) == -3.5           # a second car brakes hard ahead of the one we pass
+  assert SF.brake_veto(0.6, -3.5, float("inf")) == pytest.approx(-3.5)     # the rule failed: the MPC's own braking
+  assert SF.brake_veto(-0.15, -1.0, 1.0) == -0.15           # an ordinary pass keeps its floor
+  assert SF.brake_veto(-2.0, -1.0, 3.0) == -2.0
+  assert SF.brake_veto(-0.15, float('nan'), 3.0) == -0.15
+
+
+def test_an_idle_lead_needs_nothing():
+  sf = SF.SoftFollow()
+  for _ in range(20):
+    sf.update(_lead(30.0, 20.0, -3.0), 30.0, -3.0, 1.3, DT)
+  assert sf.need > 2.0
+  sf.idle(_lead(30.0, 20.0), DT)
+  assert sf.need == 0.0
