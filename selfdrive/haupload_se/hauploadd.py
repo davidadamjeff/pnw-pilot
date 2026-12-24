@@ -151,7 +151,7 @@ def net_name(network_type, ip):
       return "hotspot"
   except ValueError:
     pass
-  return NET_NAMES.get(int(network_type), "?")
+  return NET_NAMES.get(int(getattr(network_type, "raw", network_type)), "?")      # deviceState gives a capnp enum, not an int
 
 
 def kinds(params):

@@ -1,5 +1,6 @@
 import os
 import time
+import types
 
 from openpilot.selfdrive.haupload_se import hauploadd as hu
 
@@ -34,6 +35,7 @@ def test_any_network_param_missing_defaults_on():
   assert hu.any_network(P())
   assert hu.net_name(hu.WIFI, "172.20.10.3") == "hotspot"
   assert hu.net_name(hu.WIFI, "192.168.0.162") == "wifi"
+  assert hu.net_name(types.SimpleNamespace(raw=int(hu.WIFI)), "192.168.0.162") == "wifi"      # as in deviceState
 
 
 def test_candidates_order_settle_lock_done(tmp_path):
