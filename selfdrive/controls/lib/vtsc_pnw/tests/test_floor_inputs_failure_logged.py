@@ -15,6 +15,11 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib import pnw_vehicle as pv
 from openpilot.selfdrive.controls.lib.vtsc_pnw import vtsc_controller as vc
 
+
+@pytest.fixture(autouse=True)
+def _se_rules_off(monkeypatch):
+  monkeypatch.setattr(vc, "FLOOR_MAX_LAT", float("inf"))   # the floor alone, without floorlat-se
+
 V_SET = 31.3                    # 70 mph set
 LIMIT = 29.06                   # 65 mph freeway
 VISION_K = 2.5 / 15.0 ** 2      # a sharp vision curve: without the floor VTSC brakes far below the limit

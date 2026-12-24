@@ -218,3 +218,21 @@ def test_one_odd_sharp_frame_does_not_replace_the_kept_curve():
   d = [25.0 * q for q in TI]
   p.update(25.0, 25.0, [1 / 35 if 60 < x < 75 else 1 / 200 if x > 95 else 0.0 for x in d], d, 0.0, 1.0, DT)
   assert p._kept[2] == before
+
+
+def test_the_posted_limit_never_holds_speed_into_a_confirmed_sharp_curve():
+  def lowest(radius):
+    c = T._make_ctrl()
+    gb = c.params.get_bool
+    c.params.get_bool = lambda k, *a, **kw: False if k == "DisableVtscVision" else gb(k, *a, **kw)
+    c._read_enabled = lambda now: None
+    c._enabled, c._is_freeway, c._speed_limit = True, True, 27.8
+    m = types.SimpleNamespace(
+      orientationRate=types.SimpleNamespace(z=[27.8 / radius] * 33, t=TI), velocity=types.SimpleNamespace(x=[27.8] * 33),
+      position=types.SimpleNamespace(x=[27.8 * t for t in TI]))
+    for _ in range(100):
+      c._last_t = time.monotonic() - DT
+      c.cap({'modelV2': m}, 27.8, 27.8)
+    return c.msg["vTarget"]
+  assert lowest(180.0) < 24.0
+  assert lowest(330.0) >= 27.7

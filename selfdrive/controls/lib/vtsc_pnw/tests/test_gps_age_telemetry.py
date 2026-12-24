@@ -24,6 +24,11 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.ces_pnw import ces_pnw
 from openpilot.selfdrive.controls.lib.vtsc_pnw import vtsc_controller as vc
 
+
+@pytest.fixture(autouse=True)
+def _se_rules_off(monkeypatch):
+  monkeypatch.setattr(vc, "MAP_CURVE_ON", False)   # this file tests the older map fold
+
 LAT0, LON0 = 47.6, -122.3
 V_SET = 31.3
 T0 = 1000.0
