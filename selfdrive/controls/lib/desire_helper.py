@@ -5,6 +5,7 @@ from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.controls.lib.lanethere_se import LaneThere
 
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
@@ -113,6 +114,8 @@ class DesireHelper:
     # nudgeless timer was still past its delay, so a SECOND lane change started at once (driver fought it and
     # disengaged). The auto path now needs a fresh blinker press after each change; a wheel nudge still chains.
     self.auto_lc_rearm = False
+    self.lane_there = LaneThere()       # lanethere-se: the auto path needs a lane on that side
+    self._lane_there_logged = False
     self._param_read_counter = 0
     self.against_ticks = 0  # lcabort2pnw: consecutive laneChangeStarting ticks with torque against the change
     self._nav_st = {}             # navse: last NavStateSE
@@ -201,7 +204,7 @@ class DesireHelper:
         return log.Desire.keepRight
     return log.Desire.none
 
-  def update(self, carstate, lateral_active, lane_change_prob):
+  def update(self, carstate, lateral_active, lane_change_prob, model=None):
     v_ego = carstate.vEgo
     one_blinker = carstate.leftBlinker != carstate.rightBlinker
     below_lane_change_speed = v_ego < LANE_CHANGE_SPEED_MIN
@@ -310,6 +313,17 @@ class DesireHelper:
         auto_lane_change = (self.nudgeless_lane_change and self.auto_lane_change_timer > AUTO_LANE_CHANGE_DELAY and on_highway
                             and not self.auto_lc_rearm)   # chainlc-se
 
+        # lanethere-se: never move over by itself onto a hard shoulder or off the road. The hold time keeps
+        # counting, so the change starts as soon as the lane opens; a nudge is not affected.
+        if self.nudgeless_lane_change and model is not None:
+          there = self.lane_there.update(model, self.lane_change_direction == LaneChangeDirection.left)
+          if auto_lane_change and not there:
+            auto_lane_change = False
+            if not self._lane_there_logged:
+              self._lane_there_logged = True
+              cloudlog.event("lane_there_hold", error=False, v_ego=round(v_ego, 2),
+                             direction="left" if self.lane_change_direction == LaneChangeDirection.left else "right")
+
         if not one_blinker or below_lane_change_speed:
           self.lane_change_state = LaneChangeState.off
           self.lane_change_direction = LaneChangeDirection.none
@@ -349,6 +363,10 @@ class DesireHelper:
             self.auto_lc_rearm = True
           else:
             self.lane_change_state = LaneChangeState.off
+
+    if self.lane_change_state != LaneChangeState.preLaneChange:   # lanethere-se
+      self.lane_there.reset()
+      self._lane_there_logged = False
 
     if self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange):
       self.lane_change_timer = 0.0
