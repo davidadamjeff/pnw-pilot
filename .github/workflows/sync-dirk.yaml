@@ -1,6 +1,6 @@
-# Daily: merge Dirk's 3testpnw into david/3testpnw-se, check that our Swedish changes survived, and push only
-# if everything is green (the car then updates as usual). On a conflict or a failed check nothing reaches the
-# car: a PR is opened in this fork instead (GitHub emails you). If Dirk changed a workflow file, GitHub won't let
+# Daily: merge Dirk's 3testpnw into david/3testpnw-se on a branch of its own, check that our Swedish changes
+# survived, and open a PR. Nothing reaches the car by itself: the driving tests don't run here, so the owner (or
+# Claude, on the owner's word) tests the PR and merges it. GitHub emails you about the PR. If Dirk changed a workflow file, GitHub won't let
 # this job push it (no `workflows` permission for the job token): one issue is opened instead and the run stays
 # green, so it doesn't fail (and email) every day. Merge that one by hand over SSH.
 name: sync from dirk
@@ -65,14 +65,28 @@ jobs:
           cat /tmp/check.txt
           echo "ok=$([ $rc -eq 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-      - name: Push to the car's branch
+      - name: Open a PR for the clean merge (never straight to the car's branch)
         if: steps.merge.outputs.status == 'merged' && steps.check.outputs.ok == 'true'
         run: |
-          if git push origin "HEAD:$BRANCH" 2> /tmp/push.txt; then cat /tmp/push.txt; exit 0; fi
+          up="${{ steps.merge.outputs.upstream }}"
+          head="dirk-sync/next"      # one branch and one PR, renewed every day until it is merged
+          if git push -f origin "HEAD:refs/heads/$head" 2> /tmp/push.txt; then
+            cat /tmp/push.txt
+            title="Sync from Dirk ($up)"
+            { echo "Dirk's \`$UPSTREAM_BRANCH\` ($up) merges cleanly into \`$BRANCH\` and our changes are still there."; echo
+              echo "The driving tests have **not** been run. Nothing has reached the car. Ask Claude to test it, then merge"
+              echo "with a merge commit (not squash)."; } > /tmp/body.md
+            n="$(gh pr list --head "$head" --state open --json number --jq '.[0].number // empty')"
+            if [ -n "$n" ]; then
+              gh pr edit "$n" --title "$title" --body-file /tmp/body.md
+            else
+              gh pr create --base "$BRANCH" --head "$head" --title "$title" --body-file /tmp/body.md
+            fi
+            exit 0
+          fi
           cat /tmp/push.txt
           if ! grep -q "without \`workflows\` permission" /tmp/push.txt; then exit 1; fi
           # Dirk changed a workflow file: the job token may not push those. One issue per upstream commit, run stays green.
-          up="${{ steps.merge.outputs.upstream }}"
           title="Sync from Dirk ($up) changes workflow files: merge by hand"
           if gh issue list --state open --search "in:title \"$title\"" --json number --jq 'length' | grep -q '^0$'; then
             { echo "Dirk's \`$UPSTREAM_BRANCH\` ($up) merges cleanly and the checks pass, but it changes GitHub workflow files,"

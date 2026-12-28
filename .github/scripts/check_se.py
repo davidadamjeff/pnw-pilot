@@ -59,7 +59,7 @@ MARKERS = {
   "selfdrive/controls/radard.py": ["def inpath_radar_track", "path=path,", "self._adjlane_shadow(sm, lead_tracks)", "self._uss_front(lead_one)", "self._side_publish()", "laneChangeStarting", "_V_PRE_TAU", "self.v_pre.update(v_lead)", "def radar_fallback_reasons", "lead_tracks = {} if self.vision_only"],
   "selfdrive/controls/controlsd.py": ["self.lc_lateral.update(", "self.lean_steer.update(", "self._uss_lean(", "allow_left=self._one_way", "self.lean_steer.limits(width)", "self._one_line(", "and not self.lean_one.active", "self.curve_bias.update(", "DisableCurveLanePos", "self._rgasse_step(", "min_v=1.0 if rg_out"],
   "selfdrive/car/card.py": ["self._uss_step(can_list, CS)", "self._radar_se_age.update(", "attach_brake_after_gas(self.CI.CC)", "def radar_se_wanted", "_radar_se_frame"],
-  "selfdrive/controls/lib/rgasse_pnw.py": ["rglatch-se", "POS_OFFSET", "class Rettungsgasse", "def suggest_side"],
+  "selfdrive/controls/lib/rgasse_pnw.py": ["rglatch-se", "rgtap-se", "POS_OFFSET", "class Rettungsgasse", "def suggest_side"],
   "selfdrive/ui/onroad/ces_status.py": ["self._curves_only_layout()", "compactinfo-se"],
   "selfdrive/ui/soundd.py": ["def soft_chime", "SoftChimes"],
   "selfdrive/ui/onroad/quick_bar.py": ["NightDimSE", "_side_seen", "SideRadarSE", "CONFIRM_S", "COL_TOP", "class QuickBar", "OnroadCycleRequested", "VtscMapCurves", "DisableVtscVision", "TeslaRadarSE"],

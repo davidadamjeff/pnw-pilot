@@ -89,6 +89,7 @@ class AdjLaneShadow:
     self.trace_path = TRACE_PATH if path == LOG_PATH else path + ".trace"
     self.lc_line = None         # lclock-se: model-frame y of the boundary line being crossed (at LC_LINE_D)
     self.lc_crossed = False
+    self.lc_key = ("off", "none")   # chainline-se: last (lc_state, lc_dir)
     self.not_ours: tuple = ()   # tracks in the lane we move to while we are still in the old one
     self.not_ours_t = -1e9
 
@@ -132,9 +133,12 @@ class AdjLaneShadow:
     lanes: dict[str, list] = {"left": [], "right": [], "own": []}
     # lclock-se: follow the boundary line through the lane change
     lc_on = lc_state in ("pre", "start", "finish") and lc_dir in ("left", "right")
-    if not lc_on:
+    prev_state, prev_dir = self.lc_key
+    self.lc_key = (lc_state, lc_dir)
+    if not lc_on or lc_dir != prev_dir or (lc_state == "pre" and prev_state != "pre"):
+      # chainline-se: a new change (blinker still on after the last one, or the other side) starts from its own line
       self.lc_line, self.lc_crossed = None, False
-    else:
+    if lc_on:
       bn = self.lane_bounds(lines, probs, LC_LINE_D)
       if bn is not None:
         before = bn[2] if lc_dir == "right" else bn[1]           # the line we will cross

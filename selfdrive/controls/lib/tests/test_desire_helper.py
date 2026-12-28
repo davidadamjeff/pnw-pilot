@@ -358,3 +358,12 @@ def test_fresh_blinker_press_rearms_auto(monkeypatch):
   _finish(d, cs)
   _run(d, _CS(V50), 0.3)
   assert _run(d, cs, AUTO_LANE_CHANGE_DELAY + 0.2) == LaneChangeState.laneChangeStarting
+
+
+def test_hold_time_does_not_follow_to_the_other_side(monkeypatch):
+  # sidehold-se: left blinker almost long enough, then straight over to right -> the full hold time again
+  d = _dh(monkeypatch, highway_class="motorway")
+  assert _run(d, _CS(V50, left_blinker=True), AUTO_LANE_CHANGE_DELAY - 0.1) == LaneChangeState.preLaneChange
+  right = _CS(V50, right_blinker=True)
+  assert _run(d, right, AUTO_LANE_CHANGE_DELAY - 0.1) == LaneChangeState.preLaneChange
+  assert _run(d, right, 0.3) == LaneChangeState.laneChangeStarting

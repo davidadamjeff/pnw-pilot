@@ -3,6 +3,8 @@
 
 Receiver: the `comma_logs` custom integration in HA (copy in tools/homeassistant/comma_logs).
 Config (not in git): /data/pnw/haupload/config.json  {"webhook_id": "...", "urls": ["http://192.168.0.199:8123", ...]}
+A plain http address is only used on the home network (homenet-se): the first Wi-Fi where it proves to be Home
+Assistant is remembered in home_net.json. Delete that file after a change of Wi-Fi name. https works everywhere.
 State: /data/pnw/haupload/state.json  {"route--seg/file": size}; HA's manifest is the source of truth,
 so a lost state file only costs one manifest fetch, never a re-upload.
 
@@ -16,6 +18,7 @@ import ipaddress
 import json
 import os
 import socket
+import subprocess
 import time
 
 import requests
@@ -32,8 +35,10 @@ CFG_FILE = f"{BASE}/config.json"
 STATE_FILE = f"{BASE}/state.json"
 STATUS_FILE = f"{BASE}/status.json"
 COUNTRY_FILE = f"{BASE}/country.json"   # last known in/out of Sweden, survives reboots (a parked car has no fix)
+HOME_FILE = f"{BASE}/home_net.json"      # homenet-se: {"net": saved Wi-Fi profile where the http address is HA}
 KIND_ORDER = ("qlog.zst", "rlog.zst", "qcamera.ts")   # small and useful first
-MAX_FAILS = 3          # per file per run; a file that keeps failing is skipped until the next restart
+MAX_FAILS = 3          # per file; after this many it waits RETRY_FAILED_S before the next try
+RETRY_FAILED_S = 3600.0
 SETTLE_S = 120          # a segment is final once nothing in it changed for this long
 IDLE_S = 300            # re-scan interval when everything is uploaded
 STATUS_EVERY_S = 120
@@ -85,6 +90,24 @@ def network_ok(network_type, metered, ip, any_network=True):
   except ValueError:
     return False
   return not any(addr in n for n in HOTSPOT_NETS)
+
+
+def connection_id():
+  """Name of the saved Wi-Fi profile in use (bound to its SSID and password), or None."""
+  try:
+    r = subprocess.run(["nmcli", "-g", "GENERAL.CONNECTION", "device", "show", "wlan0"],
+                       capture_output=True, text=True, timeout=5, check=False)
+    return (r.stdout.strip() or None) if r.returncode == 0 else None
+  except (OSError, subprocess.SubprocessError):
+    return None
+
+
+def safe_error(e, cfg):
+  """Error text without the webhook id: a requests exception carries the whole address."""
+  if isinstance(e, requests.RequestException):
+    return type(e).__name__
+  wid = str(cfg.get("webhook_id") or "")
+  return str(e).replace(wid, "<id>") if wid else str(e)
 
 
 def any_network(params):
@@ -226,14 +249,36 @@ class Uploader:
     self.base = None
     self.last_status = 0.0
     self.error = ""
-    self.failures = {}   # rel -> failed attempts this run; skipped after MAX_FAILS
+    self.failures = {}   # rel -> (failed attempts, monotonic time of the last one)
 
   def endpoint(self, base, cfg):
     return f"{base.rstrip('/')}/api/webhook/{cfg['webhook_id']}"
 
-  def pick_base(self, cfg):
+  def waiting(self, rel, now):
+    """True while a file that failed MAX_FAILS times rests before the next try."""
+    n, t = self.failures.get(rel, (0, 0.0))
+    return n >= MAX_FAILS and now - t < RETRY_FAILED_S
+
+  def local_allowed(self, base, net):
+    """homenet-se: the webhook id is the only secret, so an http address gets it only at home. Before home is known
+    the address must first show that it is Home Assistant, without being told the id."""
+    home = load_json(HOME_FILE, {}).get("net")
+    if home:
+      return net == home
+    try:
+      r = self.s.get(f"{base.rstrip('/')}/manifest.json", timeout=(4, 10))
+      return r.status_code == 200 and r.json().get("name") == "Home Assistant"
+    except (requests.RequestException, ValueError, AttributeError):
+      return False
+
+  def pick_base(self, cfg, net=None):
     """First URL whose manifest answers; merges the manifest into the done-set."""
+    self.error = ""
     for base in cfg.get("urls", []):
+      local = not base.lower().startswith("https://")
+      if local and not self.local_allowed(base, net):
+        self.error = self.error or f"{base}: not on the home network"
+        continue
       try:
         r = self.s.get(self.endpoint(base, cfg), timeout=(4, 30))
         if r.status_code == 200:
@@ -241,6 +286,8 @@ class Uploader:
           self.done = {k: v for k, v in self.done.items() if files.get(k, v) == v}
           self.done.update(files)
           save_json(STATE_FILE, self.done)
+          if local and net and not load_json(HOME_FILE, {}).get("net"):
+            save_json(HOME_FILE, {"net": net})
           return base
         self.error = f"{base}: HTTP {r.status_code}"
       except (requests.RequestException, ValueError) as e:
@@ -264,8 +311,8 @@ class Uploader:
     self.uploaded_session += 1
     save_json(STATE_FILE, self.done)
 
-  def status(self, cfg, state, pending, network):
-    st = {"state": state, "pending_files": len(pending), "pending_bytes": sum(p[2] for p in pending),
+  def status(self, cfg, state, pending, network, failed=0):
+    st = {"state": state, "pending_files": len(pending), "pending_bytes": sum(p[2] for p in pending), "failed_files": failed,
           "network": network, "uploaded_session": self.uploaded_session, "url": self.base or "",
           "error": self.error, "version": "haupload-se 1", "t": time.time()}
     save_json(STATUS_FILE, st)
@@ -287,6 +334,7 @@ def main():
   up = Uploader(params)
   root = Paths.log_root()
   backoff = 30.0
+  net_id = None
   while True:
     sm.update(1000)
     cfg = load_json(CFG_FILE, {})
@@ -312,8 +360,11 @@ def main():
                               "uploaded_session": up.uploaded_session})
       time.sleep(30)
       continue
+    old_id, net_id = net_id, connection_id()
+    if net_id != old_id:
+      up.base = None           # homenet-se: another network -> choose the address again before anything is sent
     if up.base is None:
-      up.base = up.pick_base(cfg)
+      up.base = up.pick_base(cfg, net_id)
       if up.base is None:
         save_json(STATUS_FILE, {"state": "HA unreachable", "error": up.error, "t": time.time()})
         time.sleep(backoff)
@@ -321,23 +372,26 @@ def main():
         continue
       up.error = ""
     net = net_name(ds.networkType, ip)
-    pending = [p for p in candidates(root, kinds(params), up.done) if up.failures.get(p[0], 0) < MAX_FAILS]
+    waiting = candidates(root, kinds(params), up.done)              # everything HA does not have yet
+    pending = [p for p in waiting if not up.waiting(p[0], time.monotonic())]
+    failed = len(waiting) - len(pending)
     if not pending:
-      up.status(cfg, "up to date", pending, net)
+      up.status(cfg, f"error: {failed} files failed, new try within an hour" if failed else "up to date", waiting, net, failed)
       time.sleep(IDLE_S)
       up.base = None          # re-check manifest + nearest URL next round
       continue
     if time.monotonic() - up.last_status > STATUS_EVERY_S:
-      up.status(cfg, "uploading", pending, net)
+      up.status(cfg, "uploading", waiting, net, failed)
     rel, path, size = pending[0]
     try:
       up.upload(cfg, rel, path, size)
       backoff = 30.0
+      up.failures.pop(rel, None)
     except (OSError, RuntimeError, requests.RequestException) as e:
-      up.failures[rel] = up.failures.get(rel, 0) + 1
-      up.error = f"{rel}: {e}"[:200]
+      up.failures[rel] = (up.failures.get(rel, (0, 0.0))[0] + 1, time.monotonic())
+      up.error = f"{rel}: {safe_error(e, cfg)}"[:200]
       cloudlog.warning(f"haupload-se: {up.error}")
-      up.status(cfg, "error", pending, net)
+      up.status(cfg, "error", waiting, net, failed)
       up.base = None
       time.sleep(backoff)
       backoff = min(backoff * 2, 900)

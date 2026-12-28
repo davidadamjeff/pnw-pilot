@@ -106,8 +106,8 @@ SV = {
   "SoftChimes": ("Mjuka ljud på/av", "När openpilot slås på eller av hörs två mjuka, låga toner i stället för de vanliga "
                  "pipen (tystare, inga skarpa höga toner). Alla varningar låter som förut."),
   "RettungsgasseSE": ("Räddningsgata i kö", "I stillastående kö på väg med flera filer visas knappar Vänster / Höger / X. Den "
-                      "föreslår sida enligt tysk regel (vänstra filen åt vänster, alla andra åt höger) och väljer själv efter 6 s. "
-                      "Bilen flyttar sig då åt den sidan (avståndet nedan, högst 15 cm över linjen, stannar 30 cm från det "
+                      "föreslår sida enligt tysk regel (vänstra filen åt vänster, alla andra åt höger) och väntar på ditt tryck: "
+                      "utan tryck ligger bilen kvar. Efter trycket flyttar den sig åt den sidan (avståndet nedan, högst 15 cm över linjen, stannar 30 cm från det "
                       "parkeringssensorerna ser) och glider tillbaka över 40 km/h."),
   "UltrasonicAssist": ("Ultraljud vid sidan", "Använder parkeringssensorerna i fart: flyttar sig lite i filen bort från bilar "
                        "och räcken närmare än 1,25 m och glider sakta tillbaka, och spärrar filbyte mot en sida där något är "

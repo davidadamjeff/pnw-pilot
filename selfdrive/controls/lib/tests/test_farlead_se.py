@@ -67,3 +67,24 @@ def test_jittery_far_lead_that_really_closes_is_braked_for():
   assert all(abs(x - vl) < 1e-6 for x in late)        # believed as is after ~2.5 s (1 s new + ramp)
   steps = [abs(a.leadOne.vLead - b.leadOne.vLead) for a, b in zip(views, views[1:])]
   assert max(steps) <= 0.31                            # never a jump in the closing speed used (0.3 = hand-back)
+
+
+# fargap-se: the model drops a far lead for a tick or two; that is still the same car
+def test_flicker_does_not_hide_a_closing_far_lead():
+  f = FarLeadFilter()
+  out = None
+  for i in range(120):
+    ok = i % 10 != 9                                             # gone 1 tick in 10
+    out = f.update(_rs(112 - 4.0 * i * DT, V - 4.0, status=ok), V, DT)
+  assert out.leadOne.status is False
+  out = f.update(_rs(112 - 4.0 * 120 * DT, V - 4.0), V, DT)
+  assert abs(out.leadOne.vLead - (V - 4.0)) < 0.5
+
+
+def test_a_lead_gone_for_a_second_is_a_new_car():
+  f = FarLeadFilter()
+  _run(f, [(110 - 4.0 * i * DT, V - 4.0) for i in range(60)])
+  for _ in range(20):
+    f.update(_rs(0.0, 0.0, status=False), V, DT)
+  f.update(_rs(97.0, V - 4.0), V, DT)
+  assert len(f.hist) == 1 and f.t < f.new_until

@@ -169,11 +169,11 @@ def test_lean_steer_idle_and_bad_lines():
 
 def cb_run(n, **kw):
   cb = CurveBias()
-  args = dict(active=True, v_ego=22.0, curv_ahead=2.0 / 22.0 ** 2, road_context="", right_room=5.0)
+  args = dict(active=True, v_ego=22.0, curv_ahead=2.0 / 22.0 ** 2, road_context="", right_room=5.0, left_room=5.0)
   args.update(kw)
   off = 0.0
   for _ in range(n):
-    off = cb.update(args["active"], args["v_ego"], args["curv_ahead"], args["road_context"], args["right_room"], DT)
+    off = cb.update(args["active"], args["v_ego"], args["curv_ahead"], args["road_context"], args["right_room"], args["left_room"], DT)
   return off
 
 
@@ -203,3 +203,12 @@ def test_nothing_from_1_25_m():
     assert run(la, 900, sides(**kw)) == 0.0
   la = LeanAway()
   assert run(la, 900, sides(lf=1.1)) > 0.03
+
+
+def test_curve_bias_right_curve_checks_the_left_side():
+  R = 2.0 / 22.0 ** 2
+  full = cb_run(400, curv_ahead=R)
+  assert full < -0.1
+  assert cb_run(400, curv_ahead=R, left_room=1.3) == 0.0        # leftroom-se: something beside us on the left
+  assert full < cb_run(400, curv_ahead=R, left_room=1.7) < 0.0
+  assert cb_run(400, curv_ahead=R, right_room=1.3) == full

@@ -330,7 +330,8 @@ class Controls:
       curv_ahead = 0.0
     s = (self._uss_sides if self._uss_on else None) or {}
     right_room = min(s.get("rf", 5.0), s.get("rr", 5.0))
-    cb = self.curve_bias.update(lat_free and self._cb_on, CS.vEgo, curv_ahead, self._road_context, right_room, DT_CTRL)
+    left_room = min(s.get("lf", 5.0), s.get("lr", 5.0))
+    cb = self.curve_bias.update(lat_free and self._cb_on, CS.vEgo, curv_ahead, self._road_context, right_room, left_room, DT_CTRL)
     off = off + cb
     # keep >= 25 cm between the car and either lane line
     width = None

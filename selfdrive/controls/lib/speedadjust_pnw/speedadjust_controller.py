@@ -311,6 +311,7 @@ class SpeedAdjustController:
     self._camera = None              # speedcam-se: LocationServices camera line
     self._nav = None                 # navse: NavStateSE (None = off / no valid route)
     self._nav_latched = {}           # navse: maneuver idx -> latched while approaching it
+    self._nav_rid = None             # navrid-se: the route the two below belong to
     self._nav_suppressed = set()     # navse: maneuver idxs the driver dismissed with a manual set change
     self._cam_active_id = None       # camera currently capping
     self._cam_suppressed_id = None   # camera the driver dismissed with a manual set change
@@ -551,9 +552,12 @@ class SpeedAdjustController:
     latches once inside its braking distance and stays until navd drops it (passed)."""
     st = self._nav
     if st is None:
+      self._nav_latched = {}               # keep _nav_suppressed: a GPS gap must not undo a dismissal
+      return None
+    if st.get("rid") != self._nav_rid:     # navrid-se: another route -> its maneuver numbers mean other turns
+      self._nav_rid = st.get("rid")
       self._nav_latched = {}
       self._nav_suppressed = set()
-      return None
     try:
       age = time.monotonic() - float(st.get("ts") or 0.0)
     except (TypeError, ValueError):

@@ -34,7 +34,7 @@ Wiring used here: xnor box port 1 → comma main, port 2 → comma aux. pandad f
 | **Curve slowdown switches** | Turn VTSC off on its own (CES keeps switching), or let it ignore map curves and use only the camera. | Disable Curve Slowdown (VTSC) — off; Use Map Curves for Slowdown — on | `vtsc_controller._read_enabled` |
 | **Logs to Home Assistant** | On any connection (Wi-Fi, phone hotspot, metered; a toggle limits it to unmetered Wi-Fi) copies qlog and rlog (qcamera optional) of finished segments to HA, newest first, each verified by size + SHA-256. HA's file list is the record of what is there, so nothing goes twice. HA sensors show last upload, files waiting, stored GB and last check-in. | Upload Logs to Home Assistant — on; Upload on Any Connection — on; Include Low-Res Video in Upload — off | `selfdrive/haupload_se/`, HA side `tools/homeassistant/comma_logs` |
 | **Upstream watcher** | Daily check of StarPilot, comma, sunnypilot, xnor-dev / xnor opendbc and Dirk's location services; a change behind one of these features opens an issue labelled `upstream-watch`. | `.github/upstream-watch.json` | `.github/workflows/watch-upstreams.yaml` |
-| **Dirk sync** | Daily 03:17 UTC merge of `dirk/3testpnw`; pushes when `check_se.py` passes, otherwise opens a `dirk-sync/<sha>` PR. | — | `.github/workflows/sync-dirk.yaml` |
+| **Dirk sync** | Daily 03:17 UTC merge of `dirk/3testpnw` on its own branch, checked with `check_se.py`, then a PR (`dirk-sync/next`; `dirk-sync/<sha>` on a conflict or a failed check). Never pushes to the car's branch by itself. | — | `.github/workflows/sync-dirk.yaml` |
 
 ## Device files (outside git, survive updates)
 
@@ -47,7 +47,7 @@ Wiring used here: xnor box port 1 → comma main, port 2 → comma aux. pandad f
 | `/data/pnw/nav/web_token` | phone-page key |
 | `/data/pnw/nav/destination.json`, `places.json`, `last_pos.json` | active destination, favourites/recents, last position |
 | `/data/pnw/hostname` | chosen network name (re-applied at boot by `launch_chffrplus.sh`) |
-| `/data/pnw/haupload/config.json` (600) | `{"webhook_id":"…","urls":["http://<ha-ip>:8123","https://<external>"]}` (first that answers wins) |
+| `/data/pnw/haupload/config.json` (600) | `{"webhook_id":"…","urls":["http://<ha-ip>:8123","https://<external>"]}` (first that answers wins; an `http://` address is only used on the home Wi-Fi, remembered in `home_net.json`) |
 | `/data/pnw/haupload/state.json`, `status.json` | uploaded files (cache of HA's list), current status |
 | `/data/pnw/dm.json` | unlocks the Relaxed driver-monitoring option |
 

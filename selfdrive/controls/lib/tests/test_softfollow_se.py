@@ -186,3 +186,26 @@ def test_a_calm_car_further_ahead_does_not_replace_the_one_that_vanished():
   assert not g.gas_ok(True, 0.0) and g.update(0.6, 0.3, 0.6, 0.0, True, DT) <= 0.0
   g.seen(True, 0.0, DT, 30.0, 4)                       # the same car, and it is fine now
   assert g.gas_ok(True, 0.0)
+
+
+def test_the_planner_drops_the_last_leads_need_when_no_lead_limits_us():
+  # needreset-se: a hard brake for a car that then left was remembered and came back minutes later (-2.2 for a need of 0.65)
+  import inspect
+  import re
+  from openpilot.selfdrive.controls.lib import softfollow_se as S
+  path = inspect.getfile(S).replace("softfollow_se.py", "longitudinal_planner.py")
+  with open(path) as f:
+    src = f.read()
+  assert re.search(r"else:\n\s+self\._sf_idle\(radar_plan\)\n\s+self\._lead_need = \(a_raw, 0\.0\)", src)
+  g, dt, worst = S.BrakeGuard(), 0.05, 0.0
+  for i in range(int(20 / dt)):
+    t = i * dt
+    raw = 0.65 if t >= 15 else 0.0
+    need, a_raw = ((-2.2, 2.0), -2.2) if t < 2 else ((0.0, 0.0), 0.0)
+    need = (need[0], max(need[1], raw))
+    limits = t < 2 or raw >= S.BOOST_NEED
+    g.seen(limits, need[1], dt, 60.0, 1 if t < 2 else 2)
+    out = g.update(a_raw, a_raw, *need, limits, dt, raw)
+    if t >= 15:
+      worst = min(worst, out)
+  assert worst > -1.0

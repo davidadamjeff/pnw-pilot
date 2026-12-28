@@ -419,6 +419,7 @@ class LongitudinalPlanner:
         output_a_target_mpc = max(output_a_target_mpc, ot_floor)
     else:
       self._sf_idle(radar_plan)
+      self._lead_need = (a_raw, 0.0)                               # needreset-se: no lead -> nothing left of the last one's need
     # lclock-se: during a lane change the MPC lead sits in neither the old nor the new lane -> lift-off at most
     try:
       if self._side_on and self.mpc.source in (LongitudinalPlanSource.lead0, LongitudinalPlanSource.lead1):

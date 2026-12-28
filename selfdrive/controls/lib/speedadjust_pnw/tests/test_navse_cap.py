@@ -59,3 +59,26 @@ def test_driver_override_dismisses_that_maneuver():
   assert abs(_settle(c, 80 * KMH, V70) - 80 * KMH) < 1e-6
   c._nav = _nav(200, idx=6)                                     # the NEXT turn slows again
   assert abs(_settle(c, 80 * KMH, V70) - T25) < 1e-6
+
+
+def test_new_route_starts_without_the_old_routes_latch_or_dismissal():
+  # navrid-se: the maneuver numbers start over with every route
+  c = _c(nav={**_nav(200, idx=1), "rid": 1.0})
+  _settle(c, SET70, V70)
+  assert c._nav_latched
+  c._nav = {**_nav(1000, idx=1), "rid": 2.0}
+  c._nav_cap(V70)
+  assert not c._nav_latched
+  c._nav_suppressed = {1}
+  c._nav = {**_nav(200, idx=1), "rid": 3.0}
+  assert c._nav_cap(V70) is not None
+
+
+def test_a_gps_gap_does_not_undo_a_dismissal():
+  c = _c(nav={**_nav(200, idx=1), "rid": 1.0})
+  c._nav_cap(V70)
+  c._nav_latched, c._nav_suppressed = {}, {1}
+  c._nav = None
+  assert c._nav_cap(V70) is None
+  c._nav = {**_nav(150, idx=1), "rid": 1.0}
+  assert c._nav_cap(V70) is None

@@ -312,3 +312,12 @@ class TestDeleter(UploaderTestCase):
     finally:
       os.chmod(bad.parent, 0o755)
     assert any(str(bad.parent) in m for m in self.log.of("exception"))   # the per-directory "issue deleting" line
+
+  # clipkeep-se: what the driver saved keeps its video while there is anything else to take
+  def test_saved_clip_keeps_its_video_until_last(self, monkeypatch, tmp_path):
+    monkeypatch.setattr(deleter, "ha_pending_dirs", lambda dirs, params: set(dirs))
+    clip = self.make_file_with_data(self.seg_format.format(0), "fcamera.hevc", preserve_xattr=deleter.PRESERVE_ATTR_VALUE)
+    clip_log = self.make_file_with_data(self.seg_format.format(0), "rlog.zst")
+    other = self.make_file_with_data(self.seg_format2.format(0), "fcamera.hevc")
+    other_log = self.make_file_with_data(self.seg_format2.format(0), "rlog.zst")
+    self.assertDeleteOrder([other, other_log, clip, clip_log])

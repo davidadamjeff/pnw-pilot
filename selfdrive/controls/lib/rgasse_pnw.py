@@ -2,9 +2,9 @@
 
 When the car has been in a queue for a while (slow, a lead close ahead) on a road with more than one lane in
 our direction, the onroad UI offers LEFT / RIGHT / OFF. The German rule is the suggestion: the leftmost lane
-goes left, every other lane goes right. A tap picks the side; with no tap the suggestion applies after
-AUTO_S (only when the lane could be told). The car then shifts up to OFFSET_M inside its lane, slowly, and
-glides back once the queue dissolves.
+goes left, every other lane goes right. Only a tap picks the side: with no tap the car never moves
+(rgtap-se, driver 2026-12-28). The car then shifts up to OFFSET_M inside its lane, slowly, and glides back once
+the queue dissolves.
 
 Pure: controlsd feeds it, the UI reads `status` (mem param RgState) and writes the choice (mem param RgChoice).
 """
@@ -15,11 +15,9 @@ QUEUE_S = 10.0              # ... for this long, with a lead close ahead -> queu
 LEAD_D = 40.0               # m: lead within this counts as a queue (or we are at a standstill)
 EXIT_V = 40 / 3.6           # m/s: above this ...
 EXIT_S = 3.0                # ... for this long -> the queue is over
-AUTO_S = 6.0                # s: the suggestion applies by itself after this, if nobody tapped
 OFFSET_M = 0.60             # m to the side (default step)
 STEPS = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]   # m, the driver's +/- steps (saved in RgOffset)
 LINE_MARGIN = -0.15         # m between the body and the lane line: negative = may cross it by up to 15 cm
-SIDE_AUTO = 0.8             # m free on that side before it starts by itself
 LIMIT_SLACK = 0.25          # m past line_limit: the outermost position is meant to be just over the line
 SIDE_BACK = 0.22
 SIDE_MIN = 0.3              # m: never move closer than this to anything the ultrasonics see on that side
@@ -32,7 +30,7 @@ NO_LANE = 1.5               # m: less than this = no lane on that side
 #   0 = "Innanför": wheels just inside the line   1 = "På linjen": wheels on the line   2 = "Över": wheels just over it
 POS_BODY_OUT = (-0.05, 0.15, 0.35)   # rgstep-se: "På linjen", and 2 dm inside / outside of it
 # rglatch-se (driver 2026-12-22): the offset is worked out ONCE from the lane width seen when the choice is made
-# (tap, auto-pick or a new position), then held as a fixed lane offset -- it does not chase the line afterwards.
+# (tap or a new position), then held as a fixed lane offset -- it does not chase the line afterwards.
 # POS_OFFSET is the fallback when no lane width is seen at that moment (= the formula for a 3.5 m lane).
 POS_OFFSET = (0.70, 0.90, 1.10)
 POS_NAMES = ("Innanför", "På linjen", "Utanför")
@@ -68,7 +66,6 @@ class Rettungsgasse:
     self.want = OFFSET_M                # target offset now (m), from the position and the lane width
     self.limit = OFFSET_M               # kept for the status/UI
     self.pos = POS_DEFAULT              # rgpos-se: 0 inside / 1 on / 2 over the line (RgPos)
-    self.no_auto = False                # rgpos-se: reopened by the driver -> wait for a tap, no auto-pick
     self._latch = None                  # rglatch-se: (side, pos, from_width) the held offset was computed for
 
   def update(self, enabled: bool, v_ego: float, lead_d, left_room, right_room, choice, now: float,
@@ -78,7 +75,6 @@ class Rettungsgasse:
     if not enabled:
       self.state, self.side, self.sug = "idle", None, None
       self.slow_s = self.fast_s = 0.0
-      self.no_auto = False
     else:
       queued = v_ego < QUEUE_V and (v_ego < 0.5 or (lead_d is not None and lead_d < LEAD_D))
       self.slow_s = self.slow_s + dt if queued else 0.0
@@ -90,7 +86,6 @@ class Rettungsgasse:
             self.state, self.sug, self.side, self.since = "suggest", sug, None, now
       elif self.fast_s >= EXIT_S:
         self.state, self.side, self.sug = "idle", None, None
-        self.no_auto = False
       if self.state in ("suggest", "active", "off"):
         c = choice if isinstance(choice, dict) else None
         if c is not None and float(c.get("t", 0.0)) >= self.since:
@@ -100,12 +95,7 @@ class Rettungsgasse:
           elif s == "X":
             self.state, self.side = "off", None
           elif s == "S" and self.state == "off":          # rgpos-se: reopened from the minimised card
-            self.state, self.side, self.since, self.no_auto = "suggest", None, now, True
-        elif self.state == "suggest" and self.sug is not None and not self.no_auto and now - self.since >= AUTO_S:
-          # still a queue, still the same side, and nothing beside us there: else keep waiting (the driver can always tap)
-          near = side_dist[0] if self.sug == "L" else side_dist[1]
-          if queued and suggest_side(left_room, right_room)[0] == self.sug and near >= SIDE_AUTO:
-            self.state, self.side = "active", self.sug
+            self.state, self.side, self.since = "suggest", None, now
     target = 0.0
     if self.state != "active":
       self._latch = None
@@ -135,10 +125,7 @@ class Rettungsgasse:
     return self.offset
 
   def status(self, now: float) -> dict:
-    auto = None
-    if self.state == "suggest" and self.sug is not None:
-      auto = max(0.0, AUTO_S - (now - self.since))
-    return {"st": self.state, "sug": self.sug, "side": self.side, "auto": None if auto is None else round(auto, 1),
+    return {"st": self.state, "sug": self.sug, "side": self.side,
             "off": round(self.offset, 2), "want": round(self.want, 2), "lim": round(self.limit, 2), "pos": self.pos,
             "since": self.since, "t": now}
 

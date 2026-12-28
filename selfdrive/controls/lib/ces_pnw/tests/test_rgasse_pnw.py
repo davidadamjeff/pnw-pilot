@@ -1,4 +1,4 @@
-from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, suggest_side, step, AUTO_S, POS_OFFSET, POS_DEFAULT
+from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, suggest_side, step, POS_OFFSET, POS_DEFAULT
 
 OFFSET_M = POS_OFFSET[POS_DEFAULT]   # rgfixed-se
 
@@ -21,16 +21,24 @@ def test_suggestion_follows_the_german_rule():
   assert suggest_side(None, None) == (None, None)   # unknown -> ask, no auto
 
 
-def test_queue_suggests_then_applies_by_itself():
+def test_queue_suggests_and_never_moves_without_a_tap():
   rg = Rettungsgasse()
   t, off = drive(rg, 9.0, 0.0)
   assert rg.state == "idle" and off == 0.0
   t, off = drive(rg, 2.0, t)
   assert rg.state == "suggest" and rg.sug == "R"
-  t, off = drive(rg, AUTO_S, t)
-  assert rg.state == "active" and rg.side == "R"
-  t, off = drive(rg, 10.0, t)
-  assert abs(off - OFFSET_M) < 1e-6
+  t, off = drive(rg, 600.0, t)                        # rgtap-se: ten minutes in the queue, nobody taps
+  assert rg.state == "suggest" and rg.side is None and off == 0.0
+  t, off = drive(rg, 10.0, t, choice={"side": "R", "t": t})
+  assert rg.state == "active" and abs(off - OFFSET_M) < 1e-6
+
+
+def test_red_light_without_a_lead_never_moves_the_car():
+  rg = Rettungsgasse()
+  t, off = drive(rg, 90.0, 0.0, v=0.0, lead=None)
+  assert off == 0.0 and rg.side is None
+  t, off = drive(rg, 5.0, t, v=8.0, lead=None)
+  assert off == 0.0 and rg.side is None
 
 
 def test_tap_overrides_and_cancels():
@@ -66,7 +74,7 @@ def test_single_lane_and_moving_traffic_do_nothing():
 def test_glides_back_when_the_queue_dissolves():
   rg = Rettungsgasse()
   t, _ = drive(rg, 11.0, 0.0)
-  t, off = drive(rg, 20.0, t, limit=0.35)
+  t, off = drive(rg, 20.0, t, limit=0.35, choice={"side": "R", "t": t})
   assert abs(off - OFFSET_M) < 1e-6                   # rgfixed-se: a fixed offset, the seen line does not move it
   t, off = drive(rg, 2.0, t, v=12.0, lead=None, limit=0.35)
   assert rg.state == "active"
@@ -84,7 +92,7 @@ def test_driver_steps_and_limits():
 def test_stops_moving_out_near_an_object_on_that_side():
   rg = Rettungsgasse()
   t, _ = drive(rg, 11.0, 0.0)
-  t, _ = drive(rg, 6.0, t)                            # suggestion applies: right
+  t, _ = drive(rg, 6.0, t, choice={"side": "R", "t": t})
   t, off = drive(rg, 2.0, t)
   t, off2 = drive(rg, 5.0, t, sd=(5.0, 0.25))
   assert abs(off2 - off) < 1e-6                       # held, not further out
@@ -122,14 +130,14 @@ def test_rglatch_from_the_width_at_the_tap_then_held():
 
 
 def test_rgpos_dismiss_then_reopen_waits_for_tap():
-  from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, AUTO_S
+  from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse
   rg = Rettungsgasse()
   t = _active(rg, "X")
   assert rg.state == "off"
   t += 1.0
   rg.update(True, 0.0, None, 1.0, 3.0, {"side": "S", "t": t}, t, 0.1)
   assert rg.state == "suggest"
-  for _ in range(int(AUTO_S / 0.1) + 20):
+  for _ in range(80):
     t += 0.1
     rg.update(True, 0.0, None, 1.0, 3.0, {"side": "S", "t": t - 5}, t, 0.1)
-  assert rg.state == "suggest" and rg.side is None          # no auto-pick after a reopen
+  assert rg.state == "suggest" and rg.side is None          # still waiting after a reopen

@@ -106,3 +106,81 @@ def test_store_roundtrip(tmp_path, monkeypatch):
   assert [f["name"] for f in store.places()["favorites"]] == ["Hem2"]
   store.clear_destination()
   assert store.read_json(store.DEST_FILE) is None
+
+
+# --- navd ------------------------------------------------------------------------------------------------
+def _navd():
+  from openpilot.selfdrive.navse import navd
+  n = navd.Navd.__new__(navd.Navd)
+  n.route = n.tracker = None
+  n.dest = {"ts": 1.0, "lat": 59.0, "lon": 18.0}
+  n.state, n.err, n.fetching, n.fetch_result = "idle", "", False, None
+  n.req_times, n.last_req_t, n.fail_n, n.fail_nonet, n.route_id = [], -1e9, 0, False, 0.0
+  n.fix, n.route_sent, n.arrived_t = None, False, None
+  return n
+
+
+def _hour(reached):
+  """Failed requests during one hour -> (how many were sent, wait before one is allowed once the net is back)."""
+  n, t, sent = _navd(), 10000.0, 0
+  while t < 13600.0:
+    if n._can_request(t):
+      sent += 1
+      n.last_req_t = t
+      n.req_times.append(t)
+      n.fetch_result = (n._dest_key(), None, "x", reached)
+    n._take_fetch_result()
+    t += 1.0
+  wait = 0
+  while not n._can_request(t + wait):
+    wait += 1
+  return sent, wait
+
+
+def test_no_internet_does_not_use_up_the_hourly_limit():
+  sent, wait = _hour(reached=False)
+  assert sent > 100 and wait <= 30
+  sent, wait = _hour(reached=True)                 # Mapbox itself says no: slow down, never lock out for the hour
+  assert sent < 40 and wait <= 120
+
+
+def test_route_is_not_valid_without_gps():
+  import time
+  n = _navd()
+  now = time.monotonic()
+  n.fix = (*_point_at(_route(), 100.0), 20.0, now)
+  n._set_route(_route())
+  assert n._state_dict(now)["valid"] is True
+  assert n._state_dict(now + 4.0)["valid"] is True
+  assert n._state_dict(now + 6.0)["valid"] is False
+  rid = n.route_id
+  time.sleep(0.002)
+  n._set_route(_route())
+  assert n._state_dict(now)["rid"] != rid
+
+
+# --- phone page key ----------------------------------------------------------------------------------------
+def _ask(monkeypatch, path, cookie="", ip="10.0.0.2"):
+  from openpilot.selfdrive.navse import web
+  h = web.Handler.__new__(web.Handler)
+  h.path, h.headers, h.client_address = path, {"Cookie": cookie}, (ip, 1)
+  return h._authed()
+
+
+def test_key_guessing_is_shut_out(monkeypatch):
+  from openpilot.selfdrive.navse import store, web
+  monkeypatch.setattr(store, "web_token", lambda: "abcd")           # a short key the owner chose keeps working
+  monkeypatch.setattr(web, "_guard", web.GuessGuard())
+  assert _ask(monkeypatch, "/abcd") == (True, True)
+  assert _ask(monkeypatch, "/?k=abcd") == (True, True)
+  assert _ask(monkeypatch, "/", "navk=abcd") == (True, False)
+  for _ in range(200):                                              # old cookie, icons: not guesses
+    assert _ask(monkeypatch, "/api/state", "navk=gammal", ip="10.0.0.3") == (False, False)
+    _ask(monkeypatch, "/favicon.ico", ip="10.0.0.3")
+  assert _ask(monkeypatch, "/abcd", ip="10.0.0.3") == (True, True)
+  for i in range(web.GUESS_MAX):
+    assert _ask(monkeypatch, f"/gissa{i}") == (False, False)
+  assert _ask(monkeypatch, "/abcd") == (False, False)               # shut out, even with the right one
+  assert _ask(monkeypatch, "/abcd", ip="10.0.0.4") == (True, True)  # nobody else is
+  import time
+  assert not web._guard.blocked("10.0.0.2", time.monotonic() + web.GUESS_BLOCK_S + 1)

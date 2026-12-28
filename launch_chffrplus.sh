@@ -152,8 +152,16 @@ function launch {
   # navse: serve the phone page on port 80 too (http://<name>.local/<key>, no port to type). Ports < 1024 need
   # root and the page runs as comma, so redirect 80 -> 8088 in the kernel. The nf_tables backend is not in the
   # AGNOS kernel, hence iptables-legacy; IPv4 only (no IPv6 nat table), browsers fall back to IPv4.
-  sudo iptables-legacy -t nat -C PREROUTING -p tcp --dport 80 -j REDIRECT --to-ports 8088 2>/dev/null || \
-    sudo iptables-legacy -t nat -A PREROUTING -p tcp --dport 80 -j REDIRECT --to-ports 8088 2>/dev/null || true
+  # port80local-se: only traffic addressed to the comma itself, so web pages opened through its own hotspot are left
+  # alone. If the kernel lacks the addrtype match, the old rule keeps the phone page working.
+  NAT80="sudo iptables-legacy -t nat"
+  OWN80="PREROUTING -p tcp -m addrtype --dst-type LOCAL --dport 80 -j REDIRECT --to-ports 8088"
+  ALL80="PREROUTING -p tcp --dport 80 -j REDIRECT --to-ports 8088"
+  if $NAT80 -C $OWN80 2>/dev/null || $NAT80 -A $OWN80 2>/dev/null; then
+    $NAT80 -D $ALL80 2>/dev/null || true
+  else
+    $NAT80 -C $ALL80 2>/dev/null || $NAT80 -A $ALL80 2>/dev/null || true
+  fi
 
   # start manager
   cd system/manager

@@ -163,3 +163,22 @@ def test_lanetrace_lead_leaving_and_neighbour(tmp_path):
   assert lead_last[2] > 0.0                 # past our LEFT line by the end
   right = next(c for c in first["c"] if c[0] == 8)
   assert abs(right[3] - 1.8) < 0.05
+
+
+# chainline-se: a second change right after the first (blinker still on), or toward the other side, starts afresh
+def test_chained_change_and_direction_flip_start_on_a_new_line(tmp_path):
+  for nxt in (("pre", "right"), ("start", "left")):
+    sh = AdjLaneShadow(str(tmp_path / "a.jsonl"))
+    _run(sh, 0.0, 0.5, lambda t: [], lc=("finish", "right"))
+    sh.lc_crossed = True
+    _run(sh, 0.6, 0.7, lambda t: [], lc=nxt)
+    assert not sh.lc_crossed
+    assert abs(sh.lc_line - (1.8 if nxt[1] == "right" else -1.8)) < 1e-6
+
+
+def test_crossing_is_kept_through_one_change(tmp_path):
+  sh = AdjLaneShadow(str(tmp_path / "a.jsonl"))
+  _run(sh, 0.0, 0.5, lambda t: [], lc=("start", "right"))
+  sh.lc_crossed, sh.lc_line = True, -1.8
+  _run(sh, 0.6, 1.0, lambda t: [], lc=("finish", "right"))
+  assert sh.lc_crossed

@@ -6,6 +6,7 @@ by launch_chffrplus.sh; http://<ip>:8088/?k=<key> always works too)
 Stdlib only. The token (store.web_token, shown in Settings -> Toggles -> Navigation) is required on
 every request (query ?k= once, then a cookie), so other people on the same Wi-Fi/hotspot cannot set a
 destination. Mapbox is only called from here (search + route choices) and from navd (the route itself)."""
+import hmac
 import json
 import threading
 import time
@@ -20,8 +21,44 @@ from openpilot.selfdrive.navse.route import Route
 
 PORT = 8088
 CHOICES_TTL_S = 15 * 60
+GUESS_MAX = 10                      # keyguess-se: this many different wrong keys from one address ...
+GUESS_BLOCK_S = 600.0               # ... and it is shut out for this long
+OPEN_PATHS = ("", "favicon.ico", "robots.txt", "status", "settings")   # not a guess at the key
 _choices = {}                       # id -> (t, origin, response) for the route alternatives shown on the page
 _lock = threading.Lock()
+
+
+class GuessGuard:
+  """keyguess-se: the key may be short (the owner chose it), so nobody gets to try many. Different wrong keys are
+  counted, not requests: a phone with an old cookie asks every few seconds with the same one."""
+  def __init__(self) -> None:
+    self._bad: dict = {}            # address -> (set of wrong keys, time of the last new one)
+    self._lock = threading.Lock()
+
+  def blocked(self, ip, now) -> bool:
+    with self._lock:
+      keys, t = self._bad.get(ip, ((), 0.0))
+      if keys and now - t > GUESS_BLOCK_S:
+        del self._bad[ip]
+        return False
+      return len(keys) >= GUESS_MAX
+
+  def wrong(self, ip, key, now) -> None:
+    with self._lock:
+      if len(self._bad) > 1000:     # bounded memory
+        self._bad = {k: v for k, v in self._bad.items() if now - v[1] <= GUESS_BLOCK_S}
+      keys, t = self._bad.get(ip, (set(), now))
+      if key not in keys and len(keys) < GUESS_MAX:
+        keys.add(key)
+        t = now
+      self._bad[ip] = (keys, t)
+
+
+_guard = GuessGuard()
+
+
+def _same(a, b) -> bool:
+  return hmac.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
 
 
 def _mem_get(key):
@@ -77,14 +114,28 @@ class Handler(BaseHTTPRequestHandler):
 
   # ---- helpers ---------------------------------------------------------------------------------
   def _authed(self):
+    """(allowed, the key was in the address: remember it). The key may be ?k=, the cookie or the whole path."""
+    ip, now = self.client_address[0], time.monotonic()
+    if _guard.blocked(ip, now):
+      return False, False
     tok = store.web_token()
-    q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-    if q.get("k", [""])[0] == tok:
-      return True, True
+    url = urllib.parse.urlparse(self.path)
+    tried = []
+    k = urllib.parse.parse_qs(url.query).get("k", [""])[0]
+    if k:
+      tried.append((k, True))
     for part in (self.headers.get("Cookie") or "").split(";"):
-      k, _, v = part.strip().partition("=")
-      if k == "navk" and v == tok:
-        return True, False
+      name, _, v = part.strip().partition("=")
+      if name == "navk" and v:
+        tried.append((v, False))
+    seg = url.path.strip("/")
+    if seg not in OPEN_PATHS and not seg.startswith(("api/", "apple-touch-icon")):
+      tried.append((seg, True))
+    for key, in_address in tried:
+      if _same(key, tok):
+        return True, in_address
+    for key, _ in tried:
+      _guard.wrong(ip, key, now)
     return False, False
 
   def _send(self, code, body, ctype="application/json", cookie=False):
@@ -109,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
   def do_GET(self):
     ok, set_cookie = self._authed()
     url = urllib.parse.urlparse(self.path)
-    if url.path.strip("/") == store.web_token():          # http://<name>.local/<key> -> remember it, then the page
+    if ok and _same(url.path.strip("/"), store.web_token()):   # http://<name>.local/<key> -> remember it, then the page
       self.send_response(302)
       self.send_header("Location", "/")
       self.send_header("Set-Cookie", f"navk={store.web_token()}; Max-Age=31536000; Path=/; SameSite=Strict; HttpOnly")
@@ -423,7 +474,7 @@ function draw(j){const p=j.position||{},w=j.waze||{},m=j.map||{},u=j.upload||{},
  h+=card("Bil och comma",kv("Läge",d.onroad?"kör":"parkerad")+kv("Navigering",esc(j.nav))+kv("Ultraljud",usv||(d.ultrasonic?"inget nära":null))+
   kv("Räddningsgata",d.rettungsgasse&&d.rettungsgasse!=="idle"?esc(d.rettungsgasse):null)+kv("Temperatur",d.temp_c!=null?d.temp_c+" °C":null,d.temp_c>75?"warn":"")+
   kv("Ledigt minne",d.disk_free_gb!=null?d.disk_free_gb+" GB":null)+kv("Igång sedan",d.uptime_min!=null?(d.uptime_min>=90?(d.uptime_min/60).toFixed(1)+" h":d.uptime_min+" min"):null));
- h+=card("Uppladdning till Home Assistant",kv("Läge",esc(u.state),/error|unreach|paused/.test(u.state||"")?"warn":"ok")+kv("Väntar",u.pending_files)+
+ h+=card("Uppladdning till Home Assistant",kv("Läge",esc(u.state),/error|unreach|paused/.test(u.state||"")?"warn":"ok")+kv("Väntar",u.pending_files)+kv("Misslyckade",u.failed_files?u.failed_files+" st, nytt försök inom en timme":null,"bad")+
   kv("Skickat sedan start",u.uploaded_session)+kv("Nät",esc(u.network))+kv("Fel",u.error?esc(u.error):null,"bad"));
  h+=card("Mjukvara",kv("Version",esc(s.current))+kv("Uppdatering",s.update_ready==1||s.update_ready===true?"✓ klar, installeras vid omstart: "+esc(s.new):esc(s.updater),s.update_ready?"ok":""));
  $("#g").innerHTML=h;$("#ts").textContent="Uppdaterad "+new Date(j.t*1000).toLocaleTimeString("sv")}

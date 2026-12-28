@@ -420,7 +420,7 @@ class CurveBias:
     self.offset = 0.0
 
   def update(self, active: bool, v_ego: float, curv_ahead: float, road_context: str, right_room: float,
-             dt: float) -> float:
+             left_room: float, dt: float) -> float:
     target = 0.0
     # road_context from controlsd: "two_way" (OSM oneway=no, one lane each way), "freeway" (one-way carriageway /
     # motorway / trunk: never), "" (no map: below 105 km/h, the old guess).
@@ -433,6 +433,7 @@ class CurveBias:
         target *= float(np.clip((right_room - ROOM_NONE) / (ROOM_FULL - ROOM_NONE), 0.0, 1.0))
       else:                    # right curve -> left, back from the edge
         target = -float(np.interp(lat, self.LAT, self.OFF_RIGHT))
+        target *= float(np.clip((left_room - ROOM_NONE) / (ROOM_FULL - ROOM_NONE), 0.0, 1.0))   # leftroom-se
     away = abs(target) > abs(self.offset) and target * self.offset >= 0.0
     rate = self.RATE_IN if away else self.RATE_OUT
     self.offset += float(np.clip(target - self.offset, -rate * dt, rate * dt))

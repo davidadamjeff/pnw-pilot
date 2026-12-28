@@ -249,20 +249,24 @@ def _sweep(exit_event: threading.Event, params: Params, loss_count: int, loss_by
     # segment (the HA-done ones are still deleted whole first, by the sort below).
     ha_done_free = [d for d in dirs if d not in ha_dirs and d not in DELETE_LAST and d not in preserved_dirs]
     if ha_dirs and not ha_done_free:
-      for d in dirs:
-        if d not in ha_dirs:
-          continue
-        path = os.path.join(Paths.log_root(), d)
-        try:
-          if any(n.endswith(".lock") for n in os.listdir(path)):
+      # clipkeep-se: clips the driver saved keep their video until there is nothing else left to take
+      for pool in ([d for d in dirs if d in ha_dirs and d not in preserved_dirs], [d for d in dirs if d in ha_dirs and d in preserved_dirs]):
+        usable = False
+        for d in pool:
+          path = os.path.join(Paths.log_root(), d)
+          try:
+            if any(n.endswith(".lock") for n in os.listdir(path)):
+              continue
+          except OSError:
             continue
-        except OSError:
-          continue
-        freed = strip_hd_video(path)
-        if freed:
-          cloudlog.info(f"haprio-se: freed {freed // 1_000_000} MB of HD video in {d}, logs kept for Home Assistant")
-          exit_event.wait(.1)
-          return loss_count, loss_bytes
+          usable = True
+          freed = strip_hd_video(path)
+          if freed:
+            cloudlog.info(f"haprio-se: freed {freed // 1_000_000} MB of HD video in {d}, logs kept for Home Assistant")
+            exit_event.wait(.1)
+            return loss_count, loss_bytes
+        if usable:
+          break                     # ordinary segments left: the oldest of them goes (below) before a saved clip is touched
 
     # connect2xnor: sort key tuple, ascending -> first element deleted first.
     #   1. d in DELETE_LAST        (boot/crash kept over normal segments)

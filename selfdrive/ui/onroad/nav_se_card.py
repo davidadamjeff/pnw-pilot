@@ -16,9 +16,9 @@ from openpilot.system.ui.widgets import Widget
 
 _REFRESH_S = 0.2
 _STALE_S = 3.0
-_X = 60
+_X = 150            # navleft-se: right of the quick-bar icons (quick_bar.py: 46 + 84 px)
 _Y = 45 + UI_CONFIG.set_speed_height + 28
-_W = 640
+_W = 620
 _H = 176
 _PAD = 18
 _ICON = 140
@@ -28,7 +28,7 @@ except Exception:
   _TZ = None
 _SHOW = ("active", "rerouting", "arrived", "routing")
 _BTN = 104          # cancel button (right of the card): tap once to arm, again within _ARM_S to cancel
-_BTN_ARMED_W = 250
+_BTN_ARMED_W = 200
 _ARM_S = 4.0
 RED = rl.Color(200, 45, 45, 235)
 
@@ -255,4 +255,5 @@ class NavSECard(Widget):
     if len(ms) > 1 and ms[1].get("dist_m") is not None and ms[1]["dist_m"] - (m.get("dist_m") or 0) < 400:
       foot.append("sedan " + ({"left": "vänster", "right": "höger", "slight left": "vänster", "slight right": "höger",
                                "sharp left": "vänster", "sharp right": "höger"}.get(ms[1].get("modifier") or "", "rakt fram")))
-    rl.draw_text_ex(self.font, "  ·  ".join(foot), rl.Vector2(tx, y + 132), 32, 0, DIM)
+    t, fs = self._fit("  ·  ".join(foot), self.font, 32, tw)
+    rl.draw_text_ex(self.font, t, rl.Vector2(tx, y + 132), fs, 0, DIM)

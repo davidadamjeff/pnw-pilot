@@ -33,6 +33,7 @@ _MAX_H_FRAC = 0.62             # box may use at most this fraction of the view h
                                # the top header row and the bottom margin) before widening/shrinking
 _PAD = 22
 _MARGIN = 40
+_LEFT = 150                    # navleft-se: right of the quick-bar icons (quick_bar.py: 46 + 84 px)
 _FT_PER_MILE = 5280.0
 _CONT_INDENT = "   "   # 3-char hanging indent on each advisory line's wrapped continuation line
 # Blue flashing "POLICE AHEAD" banner — same box/blink as the red speed-limit warning, but blue, when a
@@ -315,7 +316,7 @@ class LocationServicesStatusRenderer(Widget):
     if ui_state.sm["selfdriveState"].alertSize != AlertSize.none:
       return
     lines, fs, line_h, box_w, box_h = self._cached_layout
-    bx = rect.x + _MARGIN                       # true LOWER-LEFT (DM head moved to the top header row)
+    bx = rect.x + _LEFT                       # true LOWER-LEFT (DM head moved to the top header row)
     by = rect.y + rect.height - box_h - _MARGIN
 
     rl.draw_rectangle_rounded(rl.Rectangle(bx, by, box_w, box_h), 0.12, 8, _C.BG)

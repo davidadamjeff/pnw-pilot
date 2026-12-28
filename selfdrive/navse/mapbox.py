@@ -13,6 +13,10 @@ class MapboxError(Exception):
   pass
 
 
+class NoInternet(MapboxError):
+  """The request never reached Mapbox (nothing used of the quota)."""
+
+
 def _get(url, params):
   q = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
   req = urllib.request.Request(f"{url}?{q}", headers={"User-Agent": "navse/1.0"})
@@ -22,7 +26,9 @@ def _get(url, params):
   except urllib.error.HTTPError as e:
     raise MapboxError(f"HTTP {e.code}") from None
   except (urllib.error.URLError, TimeoutError, OSError) as e:
-    raise MapboxError("no internet" if isinstance(e, urllib.error.URLError) else type(e).__name__) from None
+    if isinstance(e, urllib.error.URLError):
+      raise NoInternet("no internet") from None
+    raise MapboxError(type(e).__name__) from None
   except ValueError:
     raise MapboxError("bad response") from None
 

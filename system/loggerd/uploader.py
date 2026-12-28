@@ -331,6 +331,7 @@ def effective_metered(network_type: int, metered: bool, at_home: bool) -> bool:
 
 
 HA_COUNTRY_FILE = "/data/pnw/haupload/country.json"   # hotspotabroad-se: written by hauploadd (last known)
+HA_COUNTRY_MAX_AGE_S = 3600.0   # countryage-se: older than this says nothing about where we are now
 
 
 def hotspot_abroad(params) -> bool:
@@ -342,10 +343,20 @@ def hotspot_abroad(params) -> bool:
     ip = _get_local_ip()
     if not ip or ipaddress.ip_address(ip) not in ipaddress.ip_network("172.20.10.0/28"):
       return False
+    try:                                    # countryage-se: our own position first, hauploadd may be switched off
+      from openpilot.selfdrive.haupload_se.hauploadd import last_position
+      from openpilot.selfdrive.haupload_se.sweden import in_sweden
+      pos = last_position()
+      if pos is not None:
+        return not in_sweden(*pos)
+    except Exception:
+      cloudlog.exception("hotspotabroad-se: position read failed, using the last known country")
     try:
       with open(HA_COUNTRY_FILE) as f:
-        return json.load(f).get("sweden") is not True
-    except (OSError, ValueError, AttributeError):
+        c = json.load(f)
+      fresh = 0.0 <= time.time() - float(c.get("seen") or 0.0) <= HA_COUNTRY_MAX_AGE_S  # noqa: TID251 -- wall clock in the file
+      return not (fresh and c.get("sweden") is True)
+    except (OSError, ValueError, TypeError, AttributeError):
       return True
   except Exception:
     return False

@@ -263,6 +263,7 @@ FL_TRUST_CLOSING = 1.5    # m/s: the distance shrinks this fast -> the model's c
 FL_USE_RATE = 3.0         # m/s per s: how fast the closing speed used may grow (more braking)
 FL_USE_DOWN = 1.0         # m/s per s: how fast it may shrink (braking released slowly: no on/off pulses)
 FL_MIN_V = 15.0           # m/s
+FL_GAP_S = 0.5            # s: the model may lose the lead this long and it is still the same car (fargap-se)
 FL_BELIEVE = 0.8          # m/s^2 of braking needed at the model's own closing speed: from here on it is always believed
 # farlead2-se (2026-12-22 11:38): the first version reset on every 8 m distance step. A car 110 m ahead jitters
 # 85 <-> 102 m in the far field, so it was "new" nearly all the time and got no closing speed at all while we
@@ -298,6 +299,7 @@ class FarLeadFilter:
   def __init__(self) -> None:
     self.hist: list[tuple[float, float]] = []   # (t, dRel)
     self.t = 0.0
+    self.seen_t = -1e9                         # last tick with a lead (fargap-se)
     self.new_until = 0.0
     self.active = False
     self.use = None                            # closing speed used last tick (m/s), None = not filtering
@@ -313,8 +315,12 @@ class FarLeadFilter:
       self.hist = []
       return radar_state
     if not ok or not math.isfinite(d) or not math.isfinite(vl) or not math.isfinite(v_ego):
-      self.hist = []
+      if self.t - self.seen_t > FL_GAP_S:
+        self.hist = []
       return radar_state
+    if self.t - self.seen_t > FL_GAP_S:
+      self.hist = []
+    self.seen_t = self.t
     if getattr(lead, "radar", False) is True:
       # radarse: a radar-measured lead has a true closing speed -- the vision-noise filter is not needed
       self.hist = []

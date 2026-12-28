@@ -21,6 +21,8 @@ STATE_EVERY = 2                  # NavStateSE at 5 Hz
 INSTR_EVERY = 10                 # navInstruction at 1 Hz
 GPS_MAX_AGE_S = 5.0
 REROUTE_MIN_S = 12.0             # between route requests
+RETRY_MAX_S = 120.0              # after failed requests the wait doubles up to this ...
+RETRY_NONET_S = 30.0             # ... or this when nothing reached Mapbox (costs nothing)
 MAX_REQ_PER_HOUR = 40            # runaway guard (a GPS fault must not burn the Mapbox quota)
 PRECHOSEN_MAX_AGE_S = 20 * 60    # a route picked on the phone is used if this fresh and we are on it
 ARRIVED_CLEAR_S = 60.0           # destination is cleared this long after arrival
@@ -40,7 +42,10 @@ class Navd:
     self.state = "idle"
     self.err = ""
     self.fetching = False
-    self.fetch_result = None       # (dest_key, data | None, err)
+    self.fetch_result = None       # (dest_key, data | None, err, reached Mapbox)
+    self.fail_n = 0                # failed route requests in a row
+    self.fail_nonet = False        # the last one never reached Mapbox
+    self.route_id = 0.0            # new for every route (maneuver idx starts over with each one)
     self.req_times = []
     self.last_req_t = -1e9
     self.last_fix_ts = None
@@ -77,6 +82,7 @@ class Navd:
       d = None
     if (d or {}).get("ts") != (self.dest or {}).get("ts"):
       self._clear_route()
+      self.fail_n = 0
     self.dest = d
     if d is None:
       self.state, self.err = "idle", ""
@@ -95,7 +101,8 @@ class Navd:
 
   def _can_request(self, now):
     self.req_times = [t for t in self.req_times if now - t < 3600]
-    return now - self.last_req_t >= REROUTE_MIN_S and len(self.req_times) < MAX_REQ_PER_HOUR and not self.fetching
+    wait = min(REROUTE_MIN_S * 2 ** min(self.fail_n, 6), RETRY_NONET_S if self.fail_nonet else RETRY_MAX_S) if self.fail_n else REROUTE_MIN_S
+    return now - self.last_req_t >= wait and len(self.req_times) < MAX_REQ_PER_HOUR and not self.fetching
 
   def _start_fetch(self, now, reason):
     key = store.mapbox_key()
@@ -113,11 +120,13 @@ class Navd:
     def worker():
       try:
         data = mapbox.directions(key, (lat, lon), dest, bearing=brg)
-        self.fetch_result = (dkey, data, "")
+        self.fetch_result = (dkey, data, "", True)
+      except mapbox.NoInternet as e:
+        self.fetch_result = (dkey, None, str(e), False)
       except mapbox.MapboxError as e:
-        self.fetch_result = (dkey, None, str(e))
+        self.fetch_result = (dkey, None, str(e), True)
       except Exception as e:  # the daemon must survive anything the network does
-        self.fetch_result = (dkey, None, type(e).__name__)
+        self.fetch_result = (dkey, None, type(e).__name__, True)
       finally:
         self.fetching = False
 
@@ -126,8 +135,12 @@ class Navd:
   def _take_fetch_result(self):
     if self.fetch_result is None:
       return
-    dkey, data, err = self.fetch_result
+    dkey, data, err, reached = self.fetch_result
     self.fetch_result = None
+    self.fail_n = 0 if data is not None else self.fail_n + 1
+    self.fail_nonet = not reached
+    if not reached and self.req_times:
+      self.req_times.pop()          # one fetch at a time, so the last entry is this one: it used nothing of the hourly limit
     if dkey != self._dest_key():
       return                        # destination changed while fetching
     if data is None:
@@ -141,6 +154,7 @@ class Navd:
 
   def _set_route(self, route):
     self.route = route
+    self.route_id = round(time.monotonic(), 3)
     self.tracker = Tracker(route)
     if self.fix is not None:
       lat, lon, brg, spd, ts = self.fix
@@ -175,7 +189,9 @@ class Navd:
       remaining = max(0.0, r.length - t.s)
       trem = r.time_remaining(t.s)
       st.update({
-        "valid": self.state == "active" and not t.off_route,
+        # navfix-se: without GPS the position on the route stands still, so nothing may act on it
+        "valid": self.state == "active" and not t.off_route and self.fix is not None and now - self.fix[4] <= GPS_MAX_AGE_S,
+        "rid": self.route_id,
         "s": round(t.s, 1), "perp": round(t.perp, 1),
         "dist_remaining": round(remaining), "time_remaining": round(trem), "eta": round(time.time() + trem),  # noqa: TID251 -- wall clock on purpose (ETA / destination age)
         "speed_limit": r.speed_limit_at(t.s),

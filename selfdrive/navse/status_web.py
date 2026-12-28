@@ -130,7 +130,7 @@ def mapinfo(mem):
 
 def upload():
   st = _file("/data/pnw/haupload/status.json") or {}
-  out = {k: st[k] for k in ("state", "pending_files", "uploaded_session", "network", "error") if k in st}
+  out = {k: st[k] for k in ("state", "pending_files", "failed_files", "uploaded_session", "network", "error") if k in st}
   out["ago_s"] = _ago(st.get("t"))
   c = _file("/data/pnw/haupload/country.json")
   if c:

@@ -106,6 +106,9 @@ class AugmentedRoadView(CameraView):
     )
 
     # darkscreen-se: blank until a tap or an alert (ui_state wakes it); nothing else is drawn
+    # darkwake-se: also when selfdrived has stopped talking -- ui_state only sees the alerts it sends
+    if ui_state.screen_dark and self.alert_renderer.get_alert(ui_state.sm) is not None:
+      ui_state.screen_dark = False
     if ui_state.screen_dark:
       rl.draw_rectangle_rec(rect, rl.BLACK)
       return

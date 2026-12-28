@@ -283,7 +283,10 @@ class DesireHelper:
       # LaneChangeState.preLaneChange
       elif self.lane_change_state == LaneChangeState.preLaneChange:
         # Update lane change direction
+        prev_direction = self.lane_change_direction
         self.lane_change_direction = self.get_lane_change_direction(carstate)
+        if self.lane_change_direction != prev_direction:
+          self.auto_lane_change_timer = 0.0     # sidehold-se: the hold time of one side is not worth anything on the other
 
         torque_applied = carstate.steeringPressed and \
                          ((carstate.steeringTorque > 0 and self.lane_change_direction == LaneChangeDirection.left) or

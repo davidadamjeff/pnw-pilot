@@ -18,3 +18,13 @@ def test_a_radar_at_8_hz_never_looks_silent():
     if i % 13 == 0:
       frame = object()
     assert not age.update(frame, i * 0.01)[1]
+
+
+def test_a_radar_silent_from_the_start_is_reported():
+  # radarfirst-se
+  age = RadarAge()
+  assert age.update(None, 100.0) == (None, False)
+  assert age.update(None, 104.0) == (None, False)      # it may take a while to wake up
+  assert age.update(None, 105.1) == (None, True)
+  frame = object()
+  assert age.update(frame, 106.0) == (frame, False)

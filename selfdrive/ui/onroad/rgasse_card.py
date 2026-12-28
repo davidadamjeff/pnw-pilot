@@ -143,8 +143,6 @@ class RettungsgasseCard(Widget):
     title = "Rettungsgasse"
     if state == "active" and side:
       title += "  ·  vänster" if side == "L" else "  ·  höger"
-    elif st.get("auto") is not None and sug:
-      title += f"  ·  {'vänster' if sug == 'L' else 'höger'} om {int(st['auto']) + 1} s"
     else:
       title += "  ·  välj sida"
     rl.draw_text_ex(self.font_bold, title, rl.Vector2(x + _PAD, y + _PAD), _TITLE, 0, WHITE)
