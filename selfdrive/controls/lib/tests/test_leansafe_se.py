@@ -4,8 +4,7 @@ import random
 
 import pytest
 
-from openpilot.selfdrive.controls.lib.uss_pnw import (CAR_HALF_WIDTH, LEAN_MAX, LETGO_D, LINE_MARGIN, LeanAway, LeanSteer,
-                                                       OneLineShadow)
+from openpilot.selfdrive.controls.lib.uss_pnw import (CAR_HALF_WIDTH, LEAN_MAX, LETGO_D, LINE_MARGIN, LeanAway, LeanSteer)
 
 DT = 0.01
 FREE = {"lf": 5.0, "lr": 5.0, "rf": 5.0, "rr": 5.0}
@@ -231,13 +230,3 @@ def test_noisy_lines_do_not_shake_the_limit():
   for _ in range(200):                                        # a lane that really narrows is followed
     ls.update(0.2, 28.0, -1.5, 1.3, True, DT)
   assert ls.limits(2.8)[1] < 0.12
-
-
-def test_one_line_shadow():
-  s = OneLineShadow()
-  assert s.update(0.2, -1.6, 0.9, 1.7, 0.95, True) is None
-  assert s.update(0.0, -1.6, 0.4, 1.7, 0.95, False) is None
-  r = s.update(0.2, -1.6, 0.4, 1.4, 0.95, False)
-  assert r == {"side": "r", "p": 0.95, "room": 0.42, "w": 3.3, "jumps": 0}
-  assert s.update(0.2, -1.6, 0.4, 1.0, 0.95, False)["jumps"] == 1
-  assert s.update(0.2, -1.6, 0.4, 1.0, 0.5, False) is None

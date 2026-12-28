@@ -16,7 +16,7 @@ from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.coopsteer_pnw import CoopSteerShadow, telemetry_fields as coop_telemetry_fields
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, lat_accel_limit, MIN_SPEED
 from openpilot.selfdrive.controls.lib.pnw_vehicle import LaneChangeLateral, lane_curvature  # lcsmooth-se
-from openpilot.selfdrive.controls.lib.uss_pnw import LeanAway, LeanSteer, OneLineShadow, CurveBias, CAR_HALF_WIDTH  # ussassist-se, curvebias-se
+from openpilot.selfdrive.controls.lib.uss_pnw import LeanAway, LeanSteer, OneLineSteer, CurveBias, CAR_HALF_WIDTH  # ussassist-se, curvebias-se
 from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, LINE_MARGIN as RG_LINE_MARGIN  # rgasse-se
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle
 from openpilot.selfdrive.controls.lib.lane_centering import LaneCenteringController
@@ -121,8 +121,8 @@ class Controls:
     self._lc_road = None
     self.lean = LeanAway()                 # ussassist-se
     self.lean_steer = LeanSteer()
-    self.lean_one = OneLineShadow()         # leansafe-se: log only
-    self._lean_one = None
+    self.lean_one = OneLineSteer()          # oneline-se
+    self._one_err = False
     self._one_way = False                  # leansafe-se: the map says no oncoming traffic on this carriageway
     self.curve_bias = CurveBias()           # curvebias-se
     self.rgasse = Rettungsgasse()           # rgasse-se
@@ -338,6 +338,9 @@ class Controls:
       ll = model_v2.laneLines
       width = float(ll[2].y[0]) - float(ll[1].y[0])
       lim_l, lim_r = self.lean_steer.limits(width)   # leansafe-se: from where the car sits
+      if self.lean_one.active:                     # oneline-se: the near line, and so the width, is a guess
+        one_l, one_r = self.lean_one.limit(-1), self.lean_one.limit(1)
+        lim_l, lim_r = lim_l if one_l is None else one_l, lim_r if one_r is None else one_r
       off = max(-lim_l, min(lim_r, off))
     except Exception:
       off = max(-0.3, min(0.3, off))
@@ -348,8 +351,29 @@ class Controls:
     if f % 50 == 0 and (abs(off) > 0.005 or abs(cb) > 0.005 or (self._uss_sides and min(self._uss_sides[k] for k in ("lf", "rf", "lr", "rr")) < 2.6)):
       cloudlog.event("ussassist", off=round(off, 3), cb=round(cb, 3), rc=self._road_context, v=round(CS.vEgo, 1),
                      sides={k: round(v, 2) for k, v in (self._uss_sides or {}).items() if k != "t"},
-                     edge=[None if g is None else round(g, 2) for g in gaps], one=self._lean_one)
+                     edge=[None if g is None else round(g, 2) for g in gaps], one=self.lean_one.info())
     return off
+
+  def _one_line(self, CS, CC, model_v2, lean_on, lines_ok, rg_out) -> float:
+    """oneline-se: steer the ultrasonic lean by the far line alone when the near one (roadwork barrier) is too faint."""
+    try:
+      off = self.lane_centering.dynamic_offset
+      ll, probs = model_v2.laneLines, model_v2.laneLineProbs
+      one_lane = (self.sm.all_checks(['modelV2']) and model_v2.meta.laneChangeState == LaneChangeState.off
+                  and not (CS.leftBlinker or CS.rightBlinker))
+      left, right = ((float(ll[i].y[0]) if len(ll[i].y) else None, float(probs[i])) if one_lane else None for i in (1, 2))
+      allowed = not rg_out and CC.latActive and self.lean.offset * off > 0.0 and abs(self.lean.offset) >= 0.02
+      sd = self._uss_sides or {}
+      gap = min(sd.get("lf", 5.0), sd.get("lr", 5.0)) if off > 0.0 else sd.get("rf", 5.0)
+      k = self.lean_one.update(off, allowed, lean_on, CS.vEgo, left, right, bool(lines_ok), self.lean_steer.rel, gap, DT_CTRL)
+      if math.isfinite(k):
+        return k
+    except Exception:
+      if not self._one_err:                        # once per drive, this runs at 100 Hz
+        cloudlog.exception("oneline-se failed")
+      self._one_err = True
+    self.lean_one = OneLineSteer()
+    return 0.0
 
   def _rgasse_step(self, CS, model_v2, lat_free, width, f) -> float:
     """rgasse-se: feed the Rettungsgasse state machine; publish its state for the UI, read the UI's choice."""
@@ -525,18 +549,13 @@ class Controls:
       lines_ok = bool(lines_ok) and 2.6 < ry - ly < 4.6
       lean_on = CC.latActive and self.sm.all_checks(['modelV2']) and not CS.steeringPressed and model_v2.meta.laneChangeState == LaneChangeState.off and not (CS.leftBlinker or CS.rightBlinker)
       rg_out = self.rgasse.state == "active" or abs(self.rgasse.offset) > 0.01   # rgasse-se: works at queue speeds
+      one_k = self._one_line(CS, CC, model_v2, lean_on, lines_ok and lean_on, rg_out)
       lean_k = self.lean_steer.update(self.lane_centering.dynamic_offset if lean_on else 0.0, CS.vEgo, ly, ry,
-                                      lines_ok and lean_on, DT_CTRL, min_v=1.0 if rg_out else 10.0)
+                                      lines_ok and lean_on and not self.lean_one.active, DT_CTRL, min_v=1.0 if rg_out else 10.0)
       if CC.latActive and math.isfinite(lean_k):
-        new_desired_curvature += lean_k
+        new_desired_curvature += lean_k + one_k
     except Exception:
       pass
-    try:                                         # leansafe-se: log only, on its own so it can never touch the steering above
-      ll, probs = model_v2.laneLines, model_v2.laneLineProbs
-      self._lean_one = self.lean_one.update(self.lane_centering.dynamic_offset, float(ll[1].y[0]), float(probs[1]),
-                                            float(ll[2].y[0]), float(probs[2]), min(probs[1], probs[2]) > 0.5)
-    except Exception:
-      self._lean_one = None
 
     # lanecenter2pnw telemetry: publish the controller's status snapshot for the CES event logger
     # (selfdrived/ces_pnw.py reads it back over /dev/shm/params — same cross-process pattern as

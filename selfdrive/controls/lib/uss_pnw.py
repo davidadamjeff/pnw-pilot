@@ -232,6 +232,7 @@ class LeanSteer:
     self.pos = None                               # leansafe-se: where the car sat just before the lean (1 s filter)
     self.width = None                             # leansafe-se: lane width from sure lines (narrower 0.3 s, wider 1 s)
     self.lost = 0.0                               # s without sure lines / while not steering (lane change)
+    self.rel = None                               # oneline-se: how far it has moved the car now, None = not at work
 
   def limits(self, width: float) -> tuple[float, float]:
     """leansafe-se: (left, right) m the car may move and still keep LINE_MARGIN to the line. Counted from where it
@@ -248,6 +249,7 @@ class LeanSteer:
       return self.bias                            # rgasse-se: standing still -- hold, no wind-up
     v = max(v_ego, 1.0)
     target = 0.0
+    self.rel = None
     if lines_ok and left_y is not None and right_y is not None and v_ego > min_v:
       disp = -0.5 * (left_y + right_y)            # car position from lane centre, +right
       if self.base is None:
@@ -264,7 +266,8 @@ class LeanSteer:
       if abs(offset) < 0.01:
         self.base += (disp - self.base) * min(dt / self.BASE_TAU, 1.0)
         self.pos += (disp - self.pos) * min(dt / 1.0, 1.0)
-      err = offset - (disp - self.base)
+      self.rel = disp - self.base
+      err = offset - self.rel
       if abs(offset) >= 0.01:
         self.i = float(np.clip(self.i + err * dt / self.KI_S, -self.I_MAX, self.I_MAX))
       else:
@@ -283,33 +286,119 @@ class LeanSteer:
     return self.bias
 
 
-class OneLineShadow:
-  """leansafe-se, LOG ONLY: next to roadwork barriers the near line is too faint to steer the lean by (0.34-0.48), while
-  the line on the far side is sure (0.9+). Notes how well that line alone would do. Its output never steers."""
-  FAR_PROB = 0.7
-  JUMP_M = 0.2
+class OneLineSteer:
+  """oneline-se (driver 2026-12-28): next to a roadwork barrier the near line is too faint for LeanSteer (0.34-0.48), while
+  the line on the far side is sure (0.9+). This steers the lean by that one line: how much nearer it has come since
+  before the lean. Weaker than LeanSteer, only ever pushes away from the barrier, never nearer than LINE_MARGIN to the
+  line, and lets go when the line jumps (yellow/white), moves away (an exit), fades or changes lane."""
+  PROB_ON, PROB_KEEP = 0.7, 0.6
+  JUMP_M = 0.2               # m between two model frames: another line
+  AWAY_M = 0.15              # m the line may move away while we steer toward it. Not when the barrier comes as much nearer:
+                             # then it is the car that drifts, and the push is needed
+  READY_S = 1.0              # s of steady line before a lean may start from it
+  AGAIN_S = 2.0              # s of steady line before it may be used again during a lean
+  STEADY_M = 0.1
+  LOST_S = 0.5
+  KI_S, I_MAX = 2.0, 0.2     # as LeanSteer, half the integral
+  A_MAX, JERK = 0.4, 0.6     # m/s^2, m/s^3
 
   def __init__(self) -> None:
-    self.width = None                             # last lane width seen with both lines
-    self.far = None
-    self.jumps = 0
+    self.bias = 0.0
+    self.i = 0.0
+    self.active = False
+    self.why = ""                                 # why it let go last, for the log
+    self.across = None                            # barrier to far line, m, when the push began
+    self.start = {1: None, -1: None}              # distance to the right (1) / left (-1) line without the lean
+    self._reset(1)
+    self._reset(-1)
 
-  def update(self, offset: float, left_y, left_p: float, right_y, right_p: float, lines_ok: bool) -> dict | None:
-    if lines_ok:
-      self.width = float(right_y - left_y)
-    if lines_ok or abs(offset) < 0.02:
-      self.far, self.jumps = None, 0
+  def _reset(self, s: int) -> None:
+    self.start[s] = None
+    self.last = getattr(self, "last", {})
+    self.slow = getattr(self, "slow", {})
+    self.ready = getattr(self, "ready", {})
+    self.lost = getattr(self, "lost", {})
+    self.last[s], self.slow[s], self.ready[s], self.lost[s] = None, None, 0.0, 0.0
+
+  def _track(self, s: int, y, p: float, lean: float, rel: float | None, dt: float) -> float | None:
+    """Follow one line; its distance from the middle of the car if it can be used now."""
+    d = None if y is None else s * float(y)
+    if d is None or not np.isfinite(d) or not np.isfinite(p) or p < self.PROB_KEEP or not CAR_HALF_WIDTH - 0.3 < d < 4.0:
+      self.lost[s] += dt
+      if self.lost[s] > self.LOST_S and self.last[s] is not None:
+        self._reset(s)
+        self.why = "lost" if s * lean > 0.01 else self.why
       return None
-    y, p = (right_y, right_p) if offset > 0 else (left_y, left_p)
-    if p <= self.FAR_PROB:
-      self.far = None
+    if self.last[s] is not None and abs(d - self.last[s]) > self.JUMP_M:
+      self._reset(s)
+      self.why = "jump" if s * lean > 0.01 else self.why
+    self.last[s], self.lost[s] = d, 0.0
+    if self.slow[s] is None:
+      self.slow[s] = d
+    self.slow[s] += (d - self.slow[s]) * min(dt / 1.0, 1.0)
+    self.ready[s] = self.ready[s] + dt if p > self.PROB_ON and abs(d - self.slow[s]) < self.STEADY_M else 0.0
+    if s * lean < 0.01:                           # no lean toward this line: this is where the car sits
+      self.start[s] = self.slow[s] if self.ready[s] > self.READY_S or self.start[s] is not None else None
+    elif rel is not None:                         # LeanSteer moves the car by both lines: keep in step with it
+      self.start[s] = d + s * rel
+    elif self.start[s] is None and self.ready[s] > self.AGAIN_S:
+      self.start[s] = self.slow[s]
+    return d
+
+  def limit(self, s: int) -> float | None:
+    """m the car may move toward line s, None if that line is not known."""
+    return None if self.start[s] is None else max(0.0, self.start[s] - CAR_HALF_WIDTH - LINE_MARGIN)
+
+  def update(self, offset: float, allowed: bool, steer: bool, v_ego: float, left, right, lines_ok: bool,
+             rel: float | None, gap: float | None, dt: float) -> float:
+    """offset: the lean asked for. allowed: it comes from the ultrasonic lean. steer: may act now (not while the driver
+    steers). left/right: (y, prob), or None in a lane change. rel: how far LeanSteer has moved the car, if it is at work.
+    gap: ultrasonic distance to the barrier."""
+    d = {}
+    for s, line in ((-1, left), (1, right)):
+      if line is None:
+        self._reset(s)
+        d[s] = None
+      else:
+        d[s] = self._track(s, line[0], float(line[1]), offset, rel, dt)
+    s = 1 if offset > 0.0 else -1
+    v = max(v_ego, 10.0)
+    target = 0.0
+    want = allowed and abs(offset) >= 0.02 and v_ego > 10.0 and self.start[s] is not None
+    use = want and steer and d[s] is not None and (self.active or not lines_ok)
+    if use:
+      moved = self.start[s] - d[s]                # toward the line, m
+      across = None if gap is None or gap >= 2.0 else d[s] + gap
+      if self.across is None:
+        self.across = across
+      if moved < -self.AWAY_M and (across is None or self.across is None or across > self.across + self.AWAY_M):
+        self._reset(s)
+        self.why, use = "away", False
+    if use:
+      room = d[s] - CAR_HALF_WIDTH - LINE_MARGIN
+      err = float(np.clip(min(abs(offset), self.limit(s)) - moved, -LEAN_MAX, LEAN_MAX))
+      if room <= 0.0:
+        err = min(err, 0.0)
+        self.i *= max(1.0 - dt / 0.5, 0.0)
+      self.i = float(np.clip(self.i + err * dt / self.KI_S, 0.0, self.I_MAX))
+      look = float(np.clip(v, 15.0, 35.0))
+      target = s * float(np.clip(2.0 * (err + self.i) / look ** 2, 0.0, self.A_MAX / v ** 2))
+    else:
+      self.i *= max(1.0 - dt / 0.5, 0.0)
+    self.across = self.across if use else None
+    self.active = use
+    step = self.JERK / v ** 2 * dt
+    self.bias += float(np.clip(target - self.bias, -step, step))
+    return self.bias
+
+  def info(self) -> dict | None:
+    r = lambda x: None if x is None else round(x, 2)
+    if not self.active and abs(self.bias) < 1e-6 and not self.why:
       return None
-    y = abs(float(y))
-    if self.far is not None and abs(y - self.far) > self.JUMP_M:
-      self.jumps += 1
-    self.far = y
-    return {"side": "r" if offset > 0 else "l", "p": round(float(p), 2), "room": round(y - CAR_HALF_WIDTH, 2),
-            "w": None if self.width is None else round(self.width, 2), "jumps": self.jumps}
+    out = {"on": self.active, "k": round(self.bias * 1e4, 2), "l": [r(self.start[-1]), r(self.last[-1])],
+           "r": [r(self.start[1]), r(self.last[1])], "why": self.why}
+    self.why = ""
+    return out
 
 
 class CurveBias:
