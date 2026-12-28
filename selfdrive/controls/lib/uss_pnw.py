@@ -49,6 +49,14 @@ RETURN_ACC = 0.01                # m/s^2: the way back starts gently ...
 RETURN_EASE = 0.25               # 1/s: ... and slows down near the centre (rate <= 0.25 * distance left)
 HOLD_S = 3.0
 ROOM_FULL, ROOM_NONE = 2.0, 1.4  # m: room on the side we move toward
+# leansafe-se (2026-12-28 review): a lean already out ignored a car turning up on the side it leans to (held 3 s, still
+# 0.17 of 0.25 m after 8 s). It now lets go at once, and waits until that side has been free for a while.
+LEAN_MAX = 0.25                  # m
+LETGO_D = [1.0, 1.25]            # m on the side it leans to: all of the lean gone .. all kept (driver: nothing at 1.25 m)
+RELEASE_RATE = 0.20              # m/s
+REGROW_N = 500                   # ticks (5 s): the nearest thing seen there over this long counts, so cars passing one by
+                                 # one do not make it pump in and out
+LINE_MARGIN = 0.25               # m, always left between the body and the lane line
 
 
 def decode(dat) -> list[int]:
@@ -118,6 +126,7 @@ class LeanAway:
     self.offset = 0.0
     self.hold = 0.0
     self.ret_v = 0.0
+    self.room = {1: deque(maxlen=REGROW_N), -1: deque(maxlen=REGROW_N)}   # leansafe-se: free space right (1) / left (-1)
     self.hist = deque(maxlen=LONG_N)             # (left, right) distances over the last 2.5 s
 
   def _closing(self, i: int, d: float, dt: float) -> float:
@@ -139,8 +148,19 @@ class LeanAway:
     return max(near, far)
 
   def update(self, active: bool, sides: dict | None, v_ego: float, left_edge_gap: float | None,
-             right_edge_gap: float | None, dt: float) -> float:
+             right_edge_gap: float | None, dt: float, allow_left: bool = True) -> float:
+    """allow_left: False unless the map says one-way carriageway -- nothing here can see oncoming traffic."""
     target, rate = 0.0, RETURN_RATE
+    cap = LEAN_MAX                                 # leansafe-se: how far the present lean may still be out
+    keep = {1: LEAN_MAX, -1: LEAN_MAX}
+    if sides is not None:                          # at any speed: letting go must not depend on LEAN_MIN_V
+      for side, room in ((1, min(sides.get("rf", 0.0), sides.get("rr", 0.0))), (-1, min(sides.get("lf", 0.0), sides.get("lr", 0.0)))):
+        self.room[side].append(room)
+        keep[side] = float(np.interp(min(self.room[side]), LETGO_D, [0.0, LEAN_MAX]))
+      if not allow_left:
+        keep[-1] = 0.0
+      if abs(self.offset) > 0.0:
+        cap = keep[1 if self.offset > 0.0 else -1]
     if active and sides is not None and v_ego >= LEAN_MIN_V:
       dl = min(sides["lf"], sides["lr"])
       dr = sides["rf"]                               # rear right excluded (see module doc)
@@ -157,11 +177,19 @@ class LeanAway:
       # room on the side we move toward (all sensors on that side, rear right included)
       toward = min(sides["rf"], sides["rr"]) if target > 0 else dl
       target *= float(np.clip((toward - ROOM_NONE) / (ROOM_FULL - ROOM_NONE), 0.0, 1.0))
+      target = float(np.clip(target, -keep[-1], keep[1]))
       if abs(target) > 1e-3:
         d_push, c_push = (dl, cl) if target > 0 else (dr, cr)
         rate = _rate_for(d_push, c_push)
     else:
       self.hist.clear()
+      if sides is None:                            # blind: do not sit on a lean, go back like when switched off
+        active = False
+
+    if abs(self.offset) > cap + 1e-3:
+      self.hold = self.ret_v = 0.0
+      self.offset -= float(np.sign(self.offset)) * min(RELEASE_RATE * dt, abs(self.offset) - cap)
+      return self.offset
 
     growing = abs(target) > abs(self.offset) + 1e-3 or target * self.offset < 0
     if growing or (abs(target) > 1e-3 and abs(target) >= abs(self.offset) - 1e-3):
@@ -201,6 +229,18 @@ class LeanSteer:
     self.bias = 0.0
     self.i = 0.0
     self.base = None
+    self.pos = None                               # leansafe-se: where the car sat just before the lean (1 s filter)
+    self.width = None                             # leansafe-se: lane width from sure lines (narrower 0.3 s, wider 1 s)
+    self.lost = 0.0                               # s without sure lines / while not steering (lane change)
+
+  def limits(self, width: float) -> tuple[float, float]:
+    """leansafe-se: (left, right) m the car may move and still keep LINE_MARGIN to the line. Counted from where it
+    sits, not from the middle of the lane: 0.2 m right of centre leaves 0.2 m less on the right."""
+    if self.width is not None:                    # line noise must not reach the lean (replay: 199 turns, 23 before)
+      width = self.width
+    half = max(0.0, 0.5 * width - CAR_HALF_WIDTH - LINE_MARGIN)
+    sits = [p for p in (self.base, self.pos) if p is not None] or [0.0]
+    return max(0.0, min(half, half + min(sits))), max(0.0, min(half, half - max(sits)))
 
   def update(self, offset: float, v_ego: float, left_y, right_y, lines_ok: bool, dt: float,
              min_v: float = 10.0) -> float:
@@ -212,8 +252,18 @@ class LeanSteer:
       disp = -0.5 * (left_y + right_y)            # car position from lane centre, +right
       if self.base is None:
         self.base = disp
+      if self.pos is None:
+        self.pos, self.width = disp, right_y - left_y
+      w = right_y - left_y
+      if self.lost > 0.5 or w < self.width - 0.3:  # another lane by now, or one that is clearly narrower
+        self.width = w
+      if self.lost > 0.5 and abs(offset) < 0.01:
+        self.pos = disp
+      self.width += (w - self.width) * min(dt / (0.3 if w < self.width else 1.0), 1.0)
+      self.lost = 0.0
       if abs(offset) < 0.01:
         self.base += (disp - self.base) * min(dt / self.BASE_TAU, 1.0)
+        self.pos += (disp - self.pos) * min(dt / 1.0, 1.0)
       err = offset - (disp - self.base)
       if abs(offset) >= 0.01:
         self.i = float(np.clip(self.i + err * dt / self.KI_S, -self.I_MAX, self.I_MAX))
@@ -227,9 +277,39 @@ class LeanSteer:
       target = float(np.clip(target, -k_max, k_max))
     else:
       self.i *= max(1.0 - dt / 0.5, 0.0)
+      self.lost += dt
     step = self.JERK / v ** 2 * dt
     self.bias += float(np.clip(target - self.bias, -step, step))
     return self.bias
+
+
+class OneLineShadow:
+  """leansafe-se, LOG ONLY: next to roadwork barriers the near line is too faint to steer the lean by (0.34-0.48), while
+  the line on the far side is sure (0.9+). Notes how well that line alone would do. Its output never steers."""
+  FAR_PROB = 0.7
+  JUMP_M = 0.2
+
+  def __init__(self) -> None:
+    self.width = None                             # last lane width seen with both lines
+    self.far = None
+    self.jumps = 0
+
+  def update(self, offset: float, left_y, left_p: float, right_y, right_p: float, lines_ok: bool) -> dict | None:
+    if lines_ok:
+      self.width = float(right_y - left_y)
+    if lines_ok or abs(offset) < 0.02:
+      self.far, self.jumps = None, 0
+      return None
+    y, p = (right_y, right_p) if offset > 0 else (left_y, left_p)
+    if p <= self.FAR_PROB:
+      self.far = None
+      return None
+    y = abs(float(y))
+    if self.far is not None and abs(y - self.far) > self.JUMP_M:
+      self.jumps += 1
+    self.far = y
+    return {"side": "r" if offset > 0 else "l", "p": round(float(p), 2), "room": round(y - CAR_HALF_WIDTH, 2),
+            "w": None if self.width is None else round(self.width, 2), "jumps": self.jumps}
 
 
 class CurveBias:

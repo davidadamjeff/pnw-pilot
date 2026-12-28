@@ -16,7 +16,7 @@ from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.coopsteer_pnw import CoopSteerShadow, telemetry_fields as coop_telemetry_fields
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, lat_accel_limit, MIN_SPEED
 from openpilot.selfdrive.controls.lib.pnw_vehicle import LaneChangeLateral, lane_curvature  # lcsmooth-se
-from openpilot.selfdrive.controls.lib.uss_pnw import LeanAway, LeanSteer, CurveBias, CAR_HALF_WIDTH  # ussassist-se, curvebias-se
+from openpilot.selfdrive.controls.lib.uss_pnw import LeanAway, LeanSteer, OneLineShadow, CurveBias, CAR_HALF_WIDTH  # ussassist-se, curvebias-se
 from openpilot.selfdrive.controls.lib.rgasse_pnw import Rettungsgasse, LINE_MARGIN as RG_LINE_MARGIN  # rgasse-se
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle
 from openpilot.selfdrive.controls.lib.lane_centering import LaneCenteringController
@@ -121,6 +121,9 @@ class Controls:
     self._lc_road = None
     self.lean = LeanAway()                 # ussassist-se
     self.lean_steer = LeanSteer()
+    self.lean_one = OneLineShadow()         # leansafe-se: log only
+    self._lean_one = None
+    self._one_way = False                  # leansafe-se: the map says no oncoming traffic on this carriageway
     self.curve_bias = CurveBias()           # curvebias-se
     self.rgasse = Rettungsgasse()           # rgasse-se
     self._rg_on = True
@@ -294,7 +297,7 @@ class Controls:
     lat_free = (CC.latActive and not (CS.leftBlinker or CS.rightBlinker)
                 and model_v2.meta.laneChangeState == LaneChangeState.off)
     active = self._uss_on and lat_free
-    off = self.lean.update(active, self._uss_sides, CS.vEgo, gaps[0], gaps[1], DT_CTRL)
+    off = self.lean.update(active, self._uss_sides, CS.vEgo, gaps[0], gaps[1], DT_CTRL, allow_left=self._one_way)
     # curvebias-se: keep a little right in curves on two-way roads (sharpest curvature in the next ~2 s).
     if f % 100 == 0 and self._mem_params is not None:
       # curvebias-se: only on roads with one lane each way. OSM oneway=no means two-way; motorways and dual
@@ -305,6 +308,7 @@ class Controls:
           return v.decode() if isinstance(v, bytes) else (v or "")
         fresh = time.monotonic() - float(_s("MapHighwayClassTs") or 0.0) < 5.0
         hwy, oneway = (_s("MapHighwayClass"), _s("MapOneWay")) if fresh else ("", "")
+        self._one_way = oneway == "1" or hwy in ("motorway", "motorway_link")   # not trunk: 2+1 roads
         if oneway == "1" or hwy in ("motorway", "motorway_link", "trunk", "trunk_link"):
           self._road_context = "freeway"            # one-way carriageway: no curve placement
         elif oneway == "0":
@@ -318,6 +322,7 @@ class Controls:
           self._road_context = "freeway" if rc == "freeway" else ""
       except Exception:
         self._road_context = ""
+        self._one_way = False
     try:
       oz = model_v2.orientationRate.z
       curv_ahead = max((float(oz[i]) for i in range(min(len(oz), 15))), key=abs, default=0.0) / max(CS.vEgo, 1.0)   # signed, + = right
@@ -332,8 +337,8 @@ class Controls:
     try:
       ll = model_v2.laneLines
       width = float(ll[2].y[0]) - float(ll[1].y[0])
-      lim = max(0.0, 0.5 * width - CAR_HALF_WIDTH - 0.25)
-      off = max(-lim, min(lim, off))
+      lim_l, lim_r = self.lean_steer.limits(width)   # leansafe-se: from where the car sits
+      off = max(-lim_l, min(lim_r, off))
     except Exception:
       off = max(-0.3, min(0.3, off))
     # rgasse-se: emergency corridor in a standing queue. It replaces the other leans while it is out.
@@ -343,7 +348,7 @@ class Controls:
     if f % 50 == 0 and (abs(off) > 0.005 or abs(cb) > 0.005 or (self._uss_sides and min(self._uss_sides[k] for k in ("lf", "rf", "lr", "rr")) < 2.6)):
       cloudlog.event("ussassist", off=round(off, 3), cb=round(cb, 3), rc=self._road_context, v=round(CS.vEgo, 1),
                      sides={k: round(v, 2) for k, v in (self._uss_sides or {}).items() if k != "t"},
-                     edge=[None if g is None else round(g, 2) for g in gaps])
+                     edge=[None if g is None else round(g, 2) for g in gaps], one=self._lean_one)
     return off
 
   def _rgasse_step(self, CS, model_v2, lat_free, width, f) -> float:
@@ -526,6 +531,12 @@ class Controls:
         new_desired_curvature += lean_k
     except Exception:
       pass
+    try:                                         # leansafe-se: log only, on its own so it can never touch the steering above
+      ll, probs = model_v2.laneLines, model_v2.laneLineProbs
+      self._lean_one = self.lean_one.update(self.lane_centering.dynamic_offset, float(ll[1].y[0]), float(probs[1]),
+                                            float(ll[2].y[0]), float(probs[2]), min(probs[1], probs[2]) > 0.5)
+    except Exception:
+      self._lean_one = None
 
     # lanecenter2pnw telemetry: publish the controller's status snapshot for the CES event logger
     # (selfdrived/ces_pnw.py reads it back over /dev/shm/params — same cross-process pattern as
