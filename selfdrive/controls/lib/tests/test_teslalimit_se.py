@@ -4,7 +4,8 @@ import types
 import pytest
 
 import openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller as M
-from openpilot.selfdrive.controls.lib.teslalimit_se import FREE_KPH, STALE_S, LimitMerge, TeslaLimit, parse
+from openpilot.selfdrive.controls.lib.teslalimit_se import (FLEET_ADDR, FLEET_MUX, FREE_KPH, STALE_S, LimitMerge, TeslaLimit,
+                                                            parse, parse_fleet)
 
 KMH = 1 / 3.6
 
@@ -154,3 +155,77 @@ def test_card_step_publishes_for_tesla_only(monkeypatch):
     fake = types.SimpleNamespace(CP=types.SimpleNamespace(brand=brand))
     card.Car._tesla_limit_step(fake, frames)
     assert (mem.get("TeslaSpeedLimit") or {}).get("kph") == want
+
+
+# --- signmax-se: 127 -> 107 -> 127, a tap down never speeds up, and what the screen gets
+def _lowered(monkeypatch):
+  r = _Rig(monkeypatch)
+  r.tesla = 120.0
+  r.run(5, 127)
+  r.tesla = 100.0
+  assert r.run(20, 127) == pytest.approx(107)
+  return r
+
+
+def _status_tgt(r):
+  v = r.c.mem_params["SpeedAdjustStatus"]["tgt"]
+  return None if v is None else v * 3.6
+
+
+def test_max_follows_the_signs_down_and_up_again(monkeypatch):
+  r = _lowered(monkeypatch)
+  assert _status_tgt(r) == pytest.approx(107, abs=.1)
+  r.tesla = 120.0
+  assert r.run(20, 127) == pytest.approx(127)
+  assert _status_tgt(r) is None or _status_tgt(r) >= 126.9
+
+
+def test_tap_down_goes_down_by_the_same_step(monkeypatch):
+  r = _lowered(monkeypatch)
+  out = [r.run(0.2, 126) for _ in range(25)]
+  assert max(out) <= 107.01 and out[-1] == pytest.approx(106)
+  assert r.run(20, 121) == pytest.approx(101)               # a long press: 5 more
+  r.tesla = 80.0
+  assert r.run(30, 121) == pytest.approx(87)                # the next limit starts from its own + 7
+  r.tesla = 100.0
+  assert r.run(30, 121) == pytest.approx(107)
+  r.tesla = 120.0
+  assert r.run(30, 121) == pytest.approx(121)
+
+
+def test_tap_down_below_the_lowered_speed_is_the_drivers_speed(monkeypatch):
+  r = _lowered(monkeypatch)
+  assert r.run(20, 100) == pytest.approx(100)
+
+
+def test_tap_up_still_takes_the_drivers_value(monkeypatch):
+  r = _lowered(monkeypatch)
+  r.run(5, 126)
+  assert r.run(0.4, 130) == pytest.approx(130)
+
+
+def test_fleet_speed():
+  t = _feed(_map(), _status(20), (FLEET_ADDR, bytes([FLEET_MUX, 0, 132, 0, 0, 0, 0, 0]), 0))
+  assert t.publish(10.0)["fleet"] == pytest.approx(118.8)
+  t = _feed(_map(), _status(20), (FLEET_ADDR, bytes([3, 0, 132, 0, 0, 0, 0, 0]), 0))          # another page of the frame
+  assert t.publish(10.0)["fleet"] == 0.0
+  assert parse_fleet({"kph": 100, "t": 10.0, "fleet": 118.8}, 10.0) == pytest.approx(33.0)
+  for bad in (None, {}, {"kph": 100, "t": 10.0}, {"fleet": 0.0, "t": 10.0}, {"fleet": 90, "t": 1.0}, {"fleet": float("nan"), "t": 10.0}):
+    assert parse_fleet(bad, 10.0) == 0.0
+
+
+def test_screen_values():
+  from openpilot.selfdrive.ui.onroad.limits_se import LimitsSE
+  mem = {"TeslaSpeedLimit": {"kph": 100.0, "t": 10.0, "fleet": 117.0}, "SpeedAdjustStatus": {"t": 10.0, "tgt": 107 / 3.6}}
+  s = LimitsSE(mem)
+  s.refresh(120 / 3.6, 10.0)
+  assert (round(s.max_ms * 3.6), round(s.limit_ms * 3.6), round(s.fleet_ms * 3.6)) == (107, 100, 117)
+  mem.clear()                                               # everything went silent: the plain set and the map's limit
+  s.refresh(120 / 3.6, 14.0)
+  assert (s.max_ms, round(s.limit_ms * 3.6), s.fleet_ms) == (0.0, 120, 0.0)
+  mem["TeslaSpeedLimit"] = {"kph": FREE_KPH, "t": 20.0}
+  s.refresh(0.0, 20.0)
+  assert s.free
+  mem["SpeedAdjustStatus"] = {"t": 20.0, "tgt": None}
+  s.refresh(float("nan"), 21.0)
+  assert s.max_ms == 0.0

@@ -221,6 +221,7 @@ SA_IN_CURVE_LAT_ACCEL = 1.3               # m/s^2; mirrors ces_pnw.ces_pnw_const
 # intuitive override for a novice driver than hunting down the AutoSpeedReduce toggle. 0.15 m/s sits
 # below the smallest real driver increment (1 kph = 0.278 m/s, 1 mph = 0.447 m/s) but comfortably above
 # float noise, so it can't misfire on a no-op re-read of the same set speed.
+TAP_MAX = 11.0 / 3.6                      # signmax-se: a bigger change than this is a new set speed, not a tap on the stalk
 SET_CHANGE_EPS = 0.15                     # m/s
 # speedadjustreset2pnw hardening FIX B (2026-08, Gemini + Fable review pass 2): matches
 # opendbc/car/ford/icbm_pnw.STALE_LIMIT_S (see PUB_THROTTLE_S's comment above — kept as a LOCAL
@@ -360,6 +361,9 @@ class SpeedAdjustController:
     # re-arms for the NEXT alert. See _is_own_actuation()/cap() for why this exists.
     self._police_suppressed = False
     self._police_suppressed_uuid = None   # which report the driver dismissed (see _police_cap)
+    self._zone_trim = 0.0         # signmax-se: how far the driver has tapped this limit's speed down (m/s)
+    self._zone_trim_sl = 0.0      # ...and the limit it belongs to
+    self._target = None           # signmax-se: where the emitted cap is heading, for the MAX box on the screen
     self._ovr = "init"                    # satele2pnw: last manual-override verdict (see cap())
     self._sa_pub_t = -1e9                 # satele2pnw: SpeedAdjustStatus publish throttle
     self._sa_pub_warned = False           # satele2pnw: one-shot publish-failure log latch
@@ -833,7 +837,8 @@ class SpeedAdjustController:
       return None                            # at/above baseline → uncapped (already re-anchored above)
     if sl / self._sl_ref > MIN_DROP_FRAC:    # < 5% drop → noise
       return None
-    return zone_target(sl, self._ratio, self._long_ok)
+    trim = self._zone_trim if abs(sl - self._zone_trim_sl) < SET_CHANGE_EPS else 0.0
+    return zone_target(sl, self._ratio, self._long_ok) - trim
 
   # ---- limitahead2pnw: the look-ahead episode --------------------------------
   def _la_log(self, ep, action: str, **kw) -> None:
@@ -1009,6 +1014,8 @@ class SpeedAdjustController:
     self.mem_params.put_nonblocking("SpeedAdjustStatus", {
       "mode": self._mode,
       "sl": _r(self._sl), "slRef": _r(self._sl_ref), "ratio": _r(self._ratio, 3),
+      "t": now,
+      "tgt": _r(self._target) if self._cap_out is not None and self._long_ok else None,   # signmax-se: the MAX box
       "cap": _r(self._cap_out), "out": _r(out), "vSet": _r(v_cruise_set), "vCruise": _r(v_cruise),
       "lastSet": _r(self._last_v_set),
       "ovr": self._ovr,
@@ -1412,6 +1419,8 @@ class SpeedAdjustController:
     # 2026-08-21 stuck-at-47-mph episode needed and did not have: "the driver turned the dial and the
     # cap did not release" has five distinct causes and no way to tell them apart after the fact.
     engaged = self._cruise_engaged(sm)
+    if not engaged or (self._sl > 0.0 and abs(self._sl - self._zone_trim_sl) >= SET_CHANGE_EPS):
+      self._zone_trim = 0.0                  # signmax-se: his step down lasts until the next limit
     if not engaged:
       self._last_v_set = None
       self._ovr = "notEngaged"               # gate closed -> baseline discarded, a change here is lost
@@ -1446,9 +1455,19 @@ class SpeedAdjustController:
         # it (47/50/54 mph instead of 56). Only while speedadjust is not capping: arbitrate() runs no inc while any
         # dec is on the bus, so a SET+ during our own cap is the driver's (e.g. dismissing a police slowdown).
         self._ovr = "icbmTap"
+      elif (self._long_ok and self._cap_out is not None and self._cap_out < v_cruise_set < self._last_v_set
+            and self._last_v_set - v_cruise_set <= TAP_MAX):
+        # signmax-se (driver 2026-12-29): slowed to 107 with the set at 127, a tap DOWN (126) used to read as "stop
+        # slowing me" and sped the car up to 126. Down never means faster: the slowdown stays, and a lower limit's
+        # speed goes down by the same step.
+        self._ovr = "lowered"
+        if self._limit_drop_cap() is not None:
+          self._zone_trim += self._last_v_set - v_cruise_set
+          self._zone_trim_sl = self._sl
       else:
         self._ovr = "applied"
       if self._ovr == "applied":
+        self._zone_trim = 0.0
         # FIX D: only dismiss an alert the driver could actually perceive acting on -- a routine set
         # nudge with a report still minutes away (not latched, no active cap) must not silently kill
         # the eventual slowdown.
@@ -1672,6 +1691,7 @@ class SpeedAdjustController:
     self._restore_deadline = None
     self._restore_last_stock = None
     target = max(MIN_CAP, min(caps))          # floor rejects garbage-low targets
+    self._target = target
     # SLEW: the emitted cap RAMPS toward its target instead of stepping — a step target made the MPC
     # chase a square wave. Seeds at the driver's RAW set on engage (no initial jump — see speedanchor2pnw
     # F2 below) and moves <= CAP_SLEW m/s per s in BOTH directions; the MPC still bounds the actual decel

@@ -2,6 +2,7 @@ import pyray as rl
 from dataclasses import dataclass
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.onroad.exp_button import ExpButton
+from openpilot.selfdrive.ui.onroad.limits_se import limits_se  # signmax-se
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
@@ -12,6 +13,7 @@ from openpilot.system.ui.widgets import Widget
 SET_SPEED_NA = 255
 KM_TO_MILE = 0.621371
 CRUISE_DISABLED_CHAR = '–'
+LOWERED_COLOR = rl.Color(245, 185, 60, 255)  # signmax-se: lowered by openpilot, not by the driver
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,7 @@ class HudRenderer(Widget):
     self.is_cruise_set: bool = False
     self.is_cruise_available: bool = True
     self.set_speed: float = SET_SPEED_NA
+    self.lowered: bool = False              # signmax-se: MAX shows the speed a sign / camera / police report set
     self.speed: float = 0.0
     self.v_ego_cluster_seen: bool = False
 
@@ -90,6 +93,12 @@ class HudRenderer(Widget):
     )
     self.is_cruise_set = 0 < self.set_speed < SET_SPEED_NA
     self.is_cruise_available = self.set_speed != -1
+
+    limits_se.refresh(sm["mapdOut"].speedLimit if sm.alive["mapdOut"] else 0.0)
+    max_kph = limits_se.max_ms * CV.MS_TO_KPH
+    self.lowered = self.is_cruise_set and ui_state.status != UIStatus.DISENGAGED and 0.0 < max_kph < self.set_speed - 0.5
+    if self.lowered:
+      self.set_speed = max_kph
 
     if self.is_cruise_set and not ui_state.is_metric:
       self.set_speed *= KM_TO_MILE
@@ -137,7 +146,7 @@ class HudRenderer(Widget):
     max_color = COLORS.GREY
     set_speed_color = COLORS.DARK_GREY
     if self.is_cruise_set:
-      set_speed_color = COLORS.WHITE
+      set_speed_color = LOWERED_COLOR if self.lowered else COLORS.WHITE
       if ui_state.status == UIStatus.ENGAGED:
         max_color = COLORS.ENGAGED
       elif ui_state.status == UIStatus.DISENGAGED:

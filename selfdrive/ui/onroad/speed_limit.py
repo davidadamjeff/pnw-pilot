@@ -21,6 +21,7 @@ import pyray as rl
 
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.onroad.hud_renderer import UI_CONFIG
+from openpilot.selfdrive.ui.onroad.limits_se import limits_se  # signmax-se
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -172,6 +173,7 @@ class SpeedLimitRenderer(Widget):
     sign_rect = rl.Rectangle(x, y, width, UI_CONFIG.set_speed_height + 6 * 2)
 
     self._draw_sign(sign_rect)
+    self._draw_fleet(sign_rect)
 
     # Show the warning only while BOTH hold: the 6 s window is still open AND we are
     # still actually >OVERSPEED_RATIO over the warned limit. The second check cancels
@@ -182,8 +184,13 @@ class SpeedLimitRenderer(Widget):
 
   # ---- normal sign -------------------------------------------------------
   def _draw_sign(self, rect):
-    has_limit = self.speed_limit_valid and self.speed_limit > MIN_VALID_KPH
-    limit_str = str(round(self.speed_limit)) if has_limit else "--"
+    # signmax-se: the limit openpilot follows (the lower of the map's and the Tesla's own, which has read the signs)
+    limit = limits_se.limit_ms * self._conv
+    has_limit = limit > MIN_VALID_KPH
+    limit_str = str(round(limit)) if has_limit else "--"
+    if ui_state.is_metric and limits_se.free:
+      self._render_free(rect)
+      return
     color = _Colors.BLACK if has_limit else _Colors.GREY
 
     if ui_state.is_metric:
@@ -195,6 +202,31 @@ class SpeedLimitRenderer(Widget):
   def _text_centered(font, text, size, cx, cy, color):
     sz = measure_text_cached(font, text, size)
     rl.draw_text_ex(font, text, rl.Vector2(cx - sz.x / 2, cy - sz.y / 2), size, 0, color)
+
+  @staticmethod
+  def _render_free(rect):
+    """No limit: the white sign with grey diagonal stripes."""
+    c, r = rl.Vector2(rect.x + rect.width / 2, rect.y + rect.height / 2), (rect.width + 18) / 2
+    rl.draw_circle_v(c, r, _Colors.BLACK)
+    rl.draw_circle_v(c, r - 5, _Colors.WHITE)
+    for k in (-2, -1, 0, 1, 2):
+      off = k * 17.0
+      half = max((r - 14) ** 2 - off ** 2, 0.0) ** 0.5
+      d = 0.7071
+      m = rl.Vector2(c.x + off * d, c.y + off * d)
+      rl.draw_line_ex(rl.Vector2(m.x - half * d, m.y + half * d), rl.Vector2(m.x + half * d, m.y - half * d), 7, _Colors.BLACK)
+
+  def _draw_fleet(self, rect):
+    """signmax-se: what other Teslas usually drive here, small, right of the driver-monitoring head."""
+    v = limits_se.fleet_ms * self._conv
+    if v <= 0.0:
+      return
+    box = rl.Rectangle(rect.x + rect.width + 34 + 192 + 30,  # 192: the head (driver_state.BTN_SIZE)
+                       rect.y + rect.height / 2 - 66, 150, 132)
+    rl.draw_rectangle_rounded(box, 0.35, 10, rl.Color(0, 0, 0, 166))
+    cx = box.x + box.width / 2
+    self._text_centered(self.font_demi, "Teslor", 36, cx, box.y + 36, rl.Color(166, 166, 166, 255))
+    self._text_centered(self.font_bold, str(round(v)), 62, cx, box.y + 88, _Colors.WHITE)
 
   def _render_vienna(self, rect, val, color):
     center = rl.Vector2(rect.x + rect.width / 2, rect.y + rect.height / 2)
