@@ -6,7 +6,6 @@ from msgq.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
-from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
@@ -62,7 +61,6 @@ class AugmentedRoadView(CameraView):
     self.model_renderer = ModelRenderer()
     self._hud_renderer = HudRenderer()
     self.alert_renderer = AlertRenderer()
-    self.driver_state_renderer = DriverStateRenderer()
     self.speed_limit_renderer = SpeedLimitRenderer()  # mapd2xnor
     self.ces_status_renderer = CesStatusRenderer()  # ces2xnor
     self.location_services_renderer = LocationServicesStatusRenderer()  # location2pnw (lower-left)
@@ -154,8 +152,7 @@ class AugmentedRoadView(CameraView):
       rl.draw_rectangle_rec(self._content_rect, rl.Color(0, 0, 0, shade))
     self.alert_renderer.hidden = PARKING_HIDES if parking else ()
     self.alert_renderer.render(self._content_rect)
-    if not parking:
-      self.driver_state_renderer.render(self._content_rect)
+    # cleanview-se (driver 2026-12-29): the driver-monitoring head is not drawn. Monitoring and its alerts are unchanged.
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds

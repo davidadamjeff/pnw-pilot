@@ -217,12 +217,11 @@ class SpeedLimitRenderer(Widget):
       rl.draw_line_ex(rl.Vector2(m.x - half * d, m.y + half * d), rl.Vector2(m.x + half * d, m.y - half * d), 7, _Colors.BLACK)
 
   def _draw_fleet(self, rect):
-    """signmax-se: what other Teslas usually drive here, small, right of the driver-monitoring head."""
+    """signmax-se: what other Teslas usually drive here, small, right of the sign."""
     v = limits_se.fleet_ms * self._conv
     if v <= 0.0:
       return
-    box = rl.Rectangle(rect.x + rect.width + 34 + 192 + 30,  # 192: the head (driver_state.BTN_SIZE)
-                       rect.y + rect.height / 2 - 66, 150, 132)
+    box = rl.Rectangle(rect.x + rect.width + 34, rect.y + rect.height / 2 - 66, 150, 132)
     rl.draw_rectangle_rounded(box, 0.35, 10, rl.Color(0, 0, 0, 166))
     cx = box.x + box.width / 2
     self._text_centered(self.font_demi, "Teslor", 36, cx, box.y + 36, rl.Color(166, 166, 166, 255))
