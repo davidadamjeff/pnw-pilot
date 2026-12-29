@@ -1,7 +1,7 @@
 """speedcam-se: fixed speed camera slowdown (AutoSpeedReduce >= 1) -- ease to the posted limit + 5 km/h."""
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.tests.test_speedadjust import _ctrl, _cap, _settle
 KMH = 1 / 3.6
-CAM = 5 * KMH                     # posted limit + 5 km/h (driver 2026-12-22)
+CAM = 7 * KMH                     # posted limit + 7 km/h (driver 2026-12-29)
 L70, SET90, V90 = 70 * KMH, 90 * KMH, 90 * KMH
 
 

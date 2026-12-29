@@ -86,29 +86,28 @@ def test_no_oplong_is_neutral():
   assert _cap(_drop(op_long=False, mode=2), V75, V60) == V75
 
 
-def test_limit_drop_proportional():
-  out = _settle(_drop(mode=2), V75, V60)       # 60->45 = 25% drop -> 75 * 45/60 = 56.25
-  assert abs(out - V75 * (V45 / V60)) < 1e-6
+def test_limit_drop_is_the_new_limit_plus_7_kmh():   # limit7-se (driver 2026-12-29), op-long
+  out = _settle(_drop(mode=2), V75, V60)
+  assert abs(out - (V45 + 7 / 3.6)) < 1e-6
   assert out < V75                             # reduce-only
 
 
 def test_limit_drop_no_double_reduction():
-  # driver re-scrolls their set DOWN to 50 while capped. Old bug: cap = 50*45/60 = 37.5 (forces below
-  # their set). Fixed: cap stays the ANCHORED 56.25 (> 50), so reduce-only respects the driver's 50.
-  out = _settle(_drop(mode=2), 50 * MPH, V45)
-  assert abs(out - 50 * MPH) < 1e-6
+  # the driver scrolls the set DOWN to 48 while capped at 45 mph + 7 km/h (49.3): reduce-only respects the 48.
+  out = _settle(_drop(mode=2), 48 * MPH, V45)
+  assert abs(out - 48 * MPH) < 1e-6
 
 
 # limitdropexact2pnw (owner rule 1b, 2026-09-24): a driver AT or UNDER the old limit is slowed to EXACTLY the new
 # limit -- never below it, and not at all if the set is already at/below the new limit. The 07-14 "Corvallis"
 # guard (ratio < 1 -> no cap) left the truck at 41 mph in a 25 zone on 2026-09-24 09:18 PT. The Corvallis bug it
 # fixed (30 in a 45 scaled to ~16 mph) stays fixed by the posted-limit floor.
-def test_limit_drop_under_limit_slows_to_exactly_the_new_limit():
+def test_limit_drop_under_the_old_limit_slows_to_the_new_limit_plus_7():
   V30 = 30 * MPH
   V25 = 25 * MPH
   c = _ctrl(mode=2, sl_ref=V45, ratio=V30 / V45, sl=V25)     # 30 in a 45 (Corvallis case), limit drops to 25
   out = _settle(c, V30, V25)
-  assert abs(out - V25) < 1e-6, f"want exactly 25 mph, got {out / MPH:.2f}"
+  assert abs(out - (V25 + 7 / 3.6)) < 1e-6, f"want 25 mph + 7 km/h, got {out / MPH:.2f}"
 
 
 def test_limit_drop_the_2026_09_24_case_41_in_a_45_to_a_25():
@@ -116,14 +115,14 @@ def test_limit_drop_the_2026_09_24_case_41_in_a_45_to_a_25():
   V25 = 25 * MPH
   c = _ctrl(mode=2, sl_ref=V45, ratio=V41 / V45, sl=V25)
   out = _settle(c, V41, V25)
-  assert abs(out - V25) < 1e-6, f"41 in a 45 -> 25 zone must settle at 25, got {out / MPH:.2f}"
+  assert abs(out - (V25 + 7 / 3.6)) < 1e-6, f"41 in a 45 -> 25 zone must settle at 25 + 7 km/h, got {out / MPH:.2f}"
 
 
-def test_limit_drop_at_the_limit_slows_to_exactly_the_new_limit():
+def test_limit_drop_at_the_limit_slows_to_the_new_limit_plus_7():
   V25 = 25 * MPH
   c = _ctrl(mode=2, sl_ref=V45, ratio=1.0, sl=V25)
   out = _settle(c, V45, V25)
-  assert abs(out - V25) < 1e-6
+  assert abs(out - (V25 + 7 / 3.6)) < 1e-6
 
 
 def test_limit_drop_already_below_the_new_limit_is_untouched():
@@ -133,14 +132,27 @@ def test_limit_drop_already_below_the_new_limit_is_untouched():
   assert _cap(c, V20, V25) == V20
 
 
-def test_limit_drop_over_the_limit_keeps_the_same_percentage():
-  # rule 1 unchanged: 15 % over 35 -> 15 % over 25 = 28.75 mph
+def test_limit_drop_how_far_over_the_old_limit_does_not_matter():
   V35 = 35 * MPH
   V25 = 25 * MPH
   set_ = 1.15 * V35
   c = _ctrl(mode=2, sl_ref=V35, ratio=1.15, sl=V25)
   out = _settle(c, set_, V25)
-  assert abs(out - 1.15 * V25) < 1e-6, f"want 28.75 mph, got {out / MPH:.2f}"
+  assert abs(out - (V25 + 7 / 3.6)) < 1e-6, f"want 25 mph + 7 km/h, got {out / MPH:.2f}"
+
+
+def test_stock_acc_keeps_the_percentage_rule():
+  # the Ford button path (and ces_pnw's restore bound) is built on it; only the op-long car got limit + 7
+  from openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller import zone_target
+  assert abs(zone_target(V45, 1.15, False) - 1.15 * V45) < 1e-9
+  assert zone_target(V45, 0.9, False) == V45
+  for lim in (30, 40, 50, 60, 70, 80, 90, 100, 110, 120):
+    assert abs(zone_target(lim / 3.6, 1.3, True) * 3.6 - (lim + 7)) < 1e-9
+
+
+def test_a_set_below_the_new_limit_plus_7_is_left_alone():
+  c = _ctrl(mode=2, sl_ref=90 / 3.6, ratio=75 / 90, sl=70 / 3.6)      # set 75 on a 90 road, limit drops to 70
+  assert abs(_settle(c, 75 / 3.6, 75 / 3.6) - 75 / 3.6) < 1e-6
 
 
 def test_limit_drop_never_below_limit():
@@ -375,14 +387,14 @@ def test_mode1_keeps_baseline_current():
 
 def test_mode1_to_mode2_switch_no_surprise_cap():
   # end-to-end: baseline stays fresh through mode 1, so switching to mode 2 with a lower limit on the
-  # SAME drive produces the correct proportional trim off the CURRENT baseline, not a surprise cap
+  # SAME drive produces the correct trim off the CURRENT baseline, not a surprise cap
   # computed from a baseline captured possibly hours earlier.
   c = _ctrl(mode=1, sl=V60, sl_ref=V45, ratio=V75 / V45)  # stale baseline from a much earlier drive
   _cap(c, V75, V60)                                       # drive continues in mode 1 at the 60 limit
   c._mode = 2
   c._sl = V45                                             # NOW the limit drops to 45
   out = _settle(c, V75, V60)
-  assert abs(out - V75 * (V45 / V60)) < 1e-6              # correct trim off the fresh 60 baseline
+  assert abs(out - (V45 + 7 / 3.6)) < 1e-6                # correct trim off the fresh 60 baseline
 
 
 # F_uninit (Fable-caught): anchoring/seeding must be skipped while cruise was never set — else the
@@ -1675,7 +1687,7 @@ def test_the_tesla_op_long_path_never_ends_a_zone_and_publishes_nothing():
   for _ in range(120):
     outs.append(_tick(c, v_cruise=V75, v_ego=V60, v_cruise_set=V75, sm=_sm(speed=V75)))
   assert c._cap_out is not None and c._no_restore_why is None
-  assert abs(outs[-1] - V45 * 1.25) < 0.05, "the op-long cap is no longer the continuous zone cap"
+  assert abs(outs[-1] - (V45 + 7 / 3.6)) < 0.05, "the op-long cap is no longer the continuous zone cap"
   assert c.mem_params.target_calls == []
 
 

@@ -8,8 +8,8 @@ The planner MPC bounds the decel rate, so a cap can never slam; it composes with
 
 Selector param `AutoSpeedReduce` (INT, default 0):
   0 = Off
-  1 = Police         → ease to (posted speed limit + 5 mph) when a police report is ~30 s ahead
-  2 = Police+Limits  → ALSO cap proportionally when the posted limit drops (keeps your over-limit ratio)
+  1 = Police         → ease to (posted speed limit + 7 km/h) when a police report is ~30 s ahead
+  2 = Police+Limits  → ALSO cap at the new limit + 7 km/h when the posted limit drops
 
 Works in BOTH Chill and Experimental (it caps `v_cruise`, which both modes honour). The RETURNED cap
 only ever feeds the op-long MPC path, so `cap()`'s return value stays exactly what it always was —
@@ -138,7 +138,7 @@ from openpilot.common.swaglog import cloudlog
 MPH_TO_MS = 0.44704
 MILE_M = 1609.344
 # speedcam-se: fixed speed camera (Trafikverket ATK) slowdown. With AutoSpeedReduce >= 1, ease down to the
-# posted limit (no margin) once a camera on our road/direction is ~CAM_ENGAGE_S ahead, hold until it is passed
+# posted limit + CAM_MARGIN once a camera on our road/direction is ~CAM_ENGAGE_S ahead, hold until it is passed
 # (location_servicesd drops it), then release. No posted limit -> no cap. A manual set change dismisses it.
 CAM_ENGAGE_S = 20.0
 # navse: route speed control -- slow for the active route's turns / roundabouts / U-turns (NavStateSE mem param).
@@ -148,8 +148,9 @@ NAV_STALE_S = 3.0      # ignore a NavStateSE older than this
 NAV_LOOK_M = 1500.0    # only maneuvers this close are considered
 
 # police
-POLICE_MARGIN = 5.0 / 3.6                # target = posted limit + 5 km/h (driver 2026-12-22, was + 5 mph)
-CAM_MARGIN = 5.0 / 3.6                   # speed camera: posted limit + 5 km/h (driver 2026-12-22, was the limit)
+LIMIT_MARGIN = 7.0 / 3.6                 # limit7-se: one margin for every slowdown to a limit (driver 2026-12-29)
+POLICE_MARGIN = LIMIT_MARGIN             # police: posted limit + 7 km/h (was + 5 km/h)
+CAM_MARGIN = LIMIT_MARGIN                # speed camera: posted limit + 7 km/h (was + 5 km/h)
 POLICE_ENGAGE_S = 30.0                   # LATCH on once the report is <= ~30 s of driving ahead
 # NO no-limit fallback (driver directive 2026-07-15, city 15-mph hold): without a posted limit there is
 # no basis to pick a target — a guessed trim (old: anchor - 10 mph) capped the car to 15 mph in city
@@ -272,6 +273,13 @@ LA_GONE_GRACE_S = SL_HOLD_S  # ...and an announcement that VANISHED this long (F
                          # the "passed" margin, so at the boundary -- where mapd zeroes next at d = 0 -- "passed" decides.
 LA_INPUT_STALE_S = 2.0   # a NextMapSpeedLimit older than this reads as "no announcement" (dead mapd bridge)
 LA_SAME_ANN_M = 100.0    # an announced boundary that moves by more than this is a different road, not the same drop
+
+
+def zone_target(limit: float, ratio: float, op_long: bool) -> float:
+  """limit7-se: the speed for a lower posted limit (m/s). openpilot longitudinal (the Tesla): always the limit + 7 km/h
+  (driver 2026-12-29). Stock ACC keeps the button-tap rule ces_pnw's restore bound is built on: the same percentage
+  over, or exactly the limit for a driver at/under the old one. Reduce-only downstream; never below the limit."""
+  return limit + LIMIT_MARGIN if op_long else max(limit, limit * ratio)
 
 
 def la_start_distance(v_ego: float, v_tgt: float) -> float:
@@ -586,7 +594,7 @@ class SpeedAdjustController:
     return out
 
   def _camera_cap(self, v_ego: float):
-    """speedcam-se: target = posted limit when a camera is within CAM_ENGAGE_S of driving, else None."""
+    """speedcam-se: target = posted limit + 7 km/h when a camera is within CAM_ENGAGE_S of driving, else None."""
     c = self._camera
     if c is None:
       self._cam_active_id = None           # keep _cam_suppressed_id: a GPS blip must not undo a dismissal
@@ -703,7 +711,7 @@ class SpeedAdjustController:
 
   # ---- the two reduce-only sources ------------------------------------------
   def _police_cap(self, v_cruise: float, v_ego: float):
-    """Target = posted limit + 5 mph. LATCHES on once the report is ~30 s of driving ahead and HOLDS
+    """Target = posted limit + 7 km/h. LATCHES on once the report is ~30 s of driving ahead and HOLDS
     until the report clears — so slowing down (which balloons time-to-report) can't drop the cap and
     surge you back up. Returns the target cruise (m/s) or None. NO posted limit → NO cap (driver
     directive 2026-07-15): without a limit there is no basis for a target — the old guessed trim
@@ -797,15 +805,8 @@ class SpeedAdjustController:
       self._sl_ref = sl
 
   def _limit_drop_cap(self):
-    """Trim the driver's OVER-limit excess as the posted limit drops: cap = SL × (v_set/SL_ref), using
-    the ratio anchored by _update_baseline() (already refreshed this tick, before this is called).
-    Persistent while below the baseline; releases once _update_baseline() re-anchors on a rising limit.
-    m/s or None.
-
-    Owner rules (2026-09-13 / 2026-09-24): over the old limit -> the SAME PERCENTAGE over the new limit; AT or
-    UNDER the old limit -> EXACTLY the new limit. NEVER below the posted limit (max floor) -- that floor is what
-    fixed the 2026-07-14 Corvallis bug (30 in a 45 scaled to 16 mph). The 07-14 ratio<1 guard is gone
-    (limitdropexact2pnw): it also stopped slowing a driver who was under the old but OVER the new limit."""
+    """Cap for a lower posted limit: see zone_target (limit + 7 km/h on the Tesla). Persistent while below the baseline; releases once
+    _update_baseline() re-anchors on a rising limit. Never below the posted limit. m/s or None."""
     sl = self._sl
     if sl <= 0.0:
       return None                            # unknown limit → no cap, preserve the baseline + ratio
@@ -813,11 +814,7 @@ class SpeedAdjustController:
       return None                            # at/above baseline → uncapped (already re-anchored above)
     if sl / self._sl_ref > MIN_DROP_FRAC:    # < 5% drop → noise
       return None
-    # limitdropexact2pnw (owner rule 1b, 2026-09-24): a driver AT or UNDER the old limit (ratio <= 1) is slowed to
-    # EXACTLY the new limit. The 07-14 guard `if ratio < 1.0: return None` left the truck at 41 mph in a 25 zone
-    # (2026-09-24 09:18 PT). The Corvallis bug it fixed (30 in a 45 scaled to ~16 mph) stays fixed by the floor
-    # below, and a set already at/below the new limit is untouched because the cap is reduce-only.
-    return max(sl, sl * self._ratio)         # over the limit: same % over the new limit; at/under: exactly the limit
+    return zone_target(sl, self._ratio, self._long_ok)
 
   # ---- limitahead2pnw: the look-ahead episode --------------------------------
   def _la_log(self, ep, action: str, **kw) -> None:
@@ -866,7 +863,7 @@ class SpeedAdjustController:
         # F2 (Fable review): a REAL drop joined the episode (e.g. the 40 of a 60 -> 40 -> false 35 chain). The look-ahead
         # took the set below that zone's own rule-1/1b speed; give back up to it -- never above it, never above the set
         # before the look-ahead -- once the zone set completes (_end_zone opens it). Not "no restore at all".
-        zone = max(self._sl, self._sl * self._ratio)
+        zone = zone_target(self._sl, self._ratio, self._long_ok)
         top = self._pub_ceiling if self._pub_ceiling is not None else ep["pre"]
         restore = self._la_zone_restore = min(zone, top)
     else:
@@ -888,7 +885,7 @@ class SpeedAdjustController:
     if ep is None:
       if ann is None or now - ann["since"] < LA_STEADY_S or self._la_dismissed is not None:
         return None
-      tgt = max(ann["n"], ann["n"] * self._ratio)   # rule 1 (same % over) / 1b (at or under -> exactly the limit)
+      tgt = zone_target(ann["n"], self._ratio, self._long_ok)   # the same rule as the drop itself
       # "Nothing to slow for" is judged on the DRIVER's set: while a curve has it tapped down (_icbm_hold) that is the
       # pre-curve set the ratio holds, not the tapped one -- else the curve's restore climbs past the target before the
       # look-ahead starts and the two brains walk the set up and down again (measured in the closed-loop harness).
@@ -913,7 +910,7 @@ class SpeedAdjustController:
       return None
     # Chained drops (60 -> 40 -> 35): a still LOWER limit announced within its own start distance takes over the target.
     if ann is not None and ann["n"] < ep["n"] - SL_DROP_EPS and now - ann["since"] >= LA_STEADY_S:
-      tgt2 = max(ann["n"], ann["n"] * ep["ratio"])
+      tgt2 = zone_target(ann["n"], ep["ratio"], self._long_ok)
       d2 = la_start_distance(max(v_ego, ep["tgt"]), tgt2)
       if ann["b"] - self._odo <= d2:
         ep.update(n=ann["n"], tgt=tgt2, b=ann["b"], b0=ann["b"], d_start=d2, mat_t=None, hold_t=None, bad_t=None,
@@ -976,7 +973,7 @@ class SpeedAdjustController:
 
     NOT gated on _long_ok (unlike _publish_target, which is a stock-ACC actuator channel) — this must
     report on every car. Every field here exists because its absence blocked a real diagnosis:
-      sl/slRef/ratio  -> reproduce the limit-drop cap arithmetic (cap = sl * ratio, floored at sl)
+      sl/slRef/ratio  -> reproduce the limit-drop cap arithmetic (see zone_target; ratio matters on stock ACC)
       ovr             -> WHY a manual set-change did or didn't release the cap (the 2026-08-21 gap)
       lastSet/vSet    -> whether the driver's change was even visible to the controller
       eng             -> the _cruise_engaged() gate that discards the baseline when it flickers

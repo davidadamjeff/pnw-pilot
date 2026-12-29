@@ -373,14 +373,14 @@ def test_shadow_changes_nothing_and_logs_what_live_would_do(monkeypatch, road, T
 
 
 # ---- interactions -----------------------------------------------------------------------------------------------------
-def test_police_limit_plus_5_still_wins_as_the_minimum(monkeypatch):
+def test_police_limit_plus_7_kmh_still_wins_as_the_minimum(monkeypatch):
   """A police report comes into range while the look-ahead to 50 runs: on the 60 road the look-ahead's 50 is lower than
-  police's 65 and wins; in the 40 zone police's 45 is lower than the zone's 50 and wins -- exactly limit + 5."""
+  police's 64 and wins; in the 40 zone police's 44 is lower than the zone's 50 and wins -- the limit + 7 km/h."""
   pol = {"state": "alert", "dist_mi": 0.2, "tier": "confirmed", "cap": {"state": "alert", "dist_mi": 0.2, "key": "p1"}}
   r = simulate(monkeypatch, road_1857, 90, police=lambda x, t: pol if x >= XB - 300 else None)
   at_boundary = [row[3] for row in r.trace if XB - 40 <= row[1] < XB]
-  assert at_boundary and max(at_boundary) <= 51, f"police's 65 overrode the look-ahead's lower 50\n{r.trace}"
-  assert abs(r.final - 45) <= 1.0, f"police in the 40 zone: exactly 45, got {r.final}\n{r.trace}"
+  assert at_boundary and max(at_boundary) <= 51, f"police's 64 overrode the look-ahead's lower 50\n{r.trace}"
+  assert abs(r.final - 44.35) <= 1.0, f"police in the 40 zone: 40 mph + 7 km/h, got {r.final}\n{r.trace}"
 
 
 @pytest.mark.parametrize("x0,x1,final_lo", [(XB - 450, XB - 250, 44.0), (150.0, 700.0, 49.0)])
