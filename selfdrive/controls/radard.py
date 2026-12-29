@@ -11,6 +11,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL, Priority, config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.simple_kalman import KF1D
+from openpilot.selfdrive.controls.lib.leadconfirm_se import LeadConfirm
 
 
 # Default lead acceleration decay set to 50% at 1s
@@ -364,6 +365,7 @@ class RadarD:
     self._radar_ok_n = 0
     self._vision_only_n = 0
     self._keep, self._keep_t = None, -1e9        # keeplead-se
+    self._confirm: list[LeadConfirm] | None = [LeadConfirm(), LeadConfirm()]     # leadconfirm-se, one per lead slot
 
   def _update_vision_only(self, errors) -> None:
     reasons = radar_fallback_reasons(errors)
@@ -442,13 +444,31 @@ class RadarD:
                           self.lead_prob_filters[0].x, low_speed_override=True,
                           vision_filter=self.vision_lead_filters[0], path=path,
                           keep=self._keep if self.current_time - self._keep_t < KEEP_S else None, skip=self._other_lane())
+      lead_one = self._confirmed_lead(0, lead_one, leads_v3[0].prob, path)
       if lead_one["status"] and lead_one["radar"] and self.lead_prob_filters[0].x > 0.5:
         self._keep, self._keep_t = lead_one["radarTrackId"], self.current_time
       self.radar_state.leadOne = self._uss_front(lead_one)
-      self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, lead_tracks, leads_v3[1], model_v_ego,
-                                           self.lead_prob_filters[1].x, low_speed_override=False,
-                                           vision_filter=self.vision_lead_filters[1])
+      lead_two = get_lead(self.v_ego, self.ready, lead_tracks, leads_v3[1], model_v_ego,
+                          self.lead_prob_filters[1].x, low_speed_override=False,
+                          vision_filter=self.vision_lead_filters[1])
+      self.radar_state.leadTwo = self._confirmed_lead(1, lead_two, leads_v3[1].prob, path)
     self._adjlane_shadow(sm, lead_tracks)
+
+  def _confirmed_lead(self, i: int, lead: dict, prob: float, path) -> dict:
+    """leadconfirm-se: a new car far ahead counts once the camera has seen it for a moment (see leadconfirm_se)."""
+    if self._confirm is None:
+      return lead
+    try:
+      off, cnt = None, 0
+      if lead["status"] and lead["radar"]:
+        cnt = self.tracks[lead["radarTrackId"]].cnt
+        if path is not None and len(path[0]) > 1:
+          off = -lead["yRel"] - float(np.interp(lead["dRel"], *path))
+      return lead if self._confirm[i].update(self.current_time, self.v_ego, lead, float(prob), off, cnt) else {"status": False}
+    except Exception:
+      cloudlog.exception("leadconfirm failed, off for this drive")
+      self._confirm = None
+      return lead
 
   def _other_lane(self):
     """Tracks in the lane we are moving to, until we are over the line: not ours to brake for yet (unless very near)."""
