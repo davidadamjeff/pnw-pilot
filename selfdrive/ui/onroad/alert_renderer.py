@@ -83,6 +83,7 @@ class AlertRenderer(Widget):
     self.font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
 
     # font size is set dynamically
+    self.hidden: tuple[str, ...] = ()          # parkview-se: alert types the reversing view replaces
     self._full_text1_label = Label("", font_size=0, font_weight=FontWeight.BOLD, text_alignment=rl.GuiTextAlignment.TEXT_ALIGN_CENTER,
                                    text_alignment_vertical=rl.GuiTextAlignmentVertical.TEXT_ALIGN_TOP)
     self._full_text2_label = Label("", font_size=ALERT_FONT_BIG, text_alignment=rl.GuiTextAlignment.TEXT_ALIGN_CENTER,
@@ -124,7 +125,7 @@ class AlertRenderer(Widget):
 
   def _render(self, rect: rl.Rectangle):
     alert = self.get_alert(ui_state.sm)
-    if not alert:
+    if not alert or alert.alert_type.startswith(self.hidden):  # parkview-se
       return
 
     alert_rect = self._get_alert_rect(rect, alert.size)

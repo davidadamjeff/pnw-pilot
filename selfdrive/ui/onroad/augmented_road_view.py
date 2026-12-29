@@ -16,6 +16,7 @@ from openpilot.selfdrive.ui.onroad.location_services_status import LocationServi
 from openpilot.selfdrive.ui.onroad.rgasse_card import RettungsgasseCard  # rgasse-se
 from openpilot.selfdrive.ui.onroad.uss_indicator import UssIndicator  # ussview-se
 from openpilot.selfdrive.ui.onroad.nav_se_card import NavSECard  # navse
+from openpilot.selfdrive.ui.onroad.parkview import ParkView  # parkview-se
 from openpilot.selfdrive.ui.onroad.everdrive_status import EverDriveStatusRenderer  # everdrive2pnw
 from openpilot.selfdrive.ui.onroad.confidence_ball import ConfidenceBallRenderer  # ball2pnw
 from openpilot.selfdrive.ui.onroad.quick_bar import QuickBar  # quickbar-se (darkscreen-se)
@@ -27,6 +28,7 @@ OpState = log.SelfdriveState.OpenpilotState
 CALIBRATED = log.LiveCalibrationData.Status.calibrated
 ROAD_CAM = VisionStreamType.VISION_STREAM_ROAD
 WIDE_CAM = VisionStreamType.VISION_STREAM_WIDE_ROAD
+PARKING_HIDES = ("reverseGear/", "dashcamMode/")  # parkview-se: standing texts that would cover the view; all other alerts stay
 DEFAULT_DEVICE_CAMERA = DEVICE_CAMERAS["tici", "ar0231"]
 
 BORDER_COLORS = {
@@ -66,6 +68,7 @@ class AugmentedRoadView(CameraView):
     self.location_services_renderer = LocationServicesStatusRenderer()  # location2pnw (lower-left)
     self.nav_se_card = NavSECard()  # navse (top-left, under set speed)
     self.rgasse_card = RettungsgasseCard()  # rgasse-se (bottom centre, in a queue)
+    self.park_view = ParkView()  # parkview-se (whole screen, reversing / parking)
     self.uss_indicator = UssIndicator()  # ussview-se (left/right edge, something within 2.5 m)
     self.everdrive_status_renderer = EverDriveStatusRenderer()  # everdrive2pnw (lower-right, below CES)
     self.confidence_ball_renderer = ConfidenceBallRenderer()  # ball2pnw (right edge, behind CES overlay)
@@ -143,11 +146,16 @@ class AugmentedRoadView(CameraView):
     self.uss_indicator.render(self._content_rect)  # ussview-se
     self.rgasse_card.render(self._content_rect)  # rgasse-se (under the alerts: an openpilot alert covers it)
     self.quick_bar.render(self._content_rect)  # quickbar-se
+    parking = self.park_view.refresh()         # parkview-se: covers everything above
+    if parking:
+      self.park_view.render(self._content_rect)
     shade = self._night_shade()                # nightdim-se: everything but the alerts, darker at night
     if shade:
       rl.draw_rectangle_rec(self._content_rect, rl.Color(0, 0, 0, shade))
+    self.alert_renderer.hidden = PARKING_HIDES if parking else ()
     self.alert_renderer.render(self._content_rect)
-    self.driver_state_renderer.render(self._content_rect)
+    if not parking:
+      self.driver_state_renderer.render(self._content_rect)
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
@@ -171,6 +179,8 @@ class AugmentedRoadView(CameraView):
 
   def _handle_mouse_press(self, mouse_pos):
     if ui_state.screen_dark:  # darkscreen-se: the waking tap does nothing else
+      return
+    if self.park_view.handle_tap(mouse_pos):  # parkview-se: a tap anywhere puts it away
       return
     if self.quick_bar.handle_tap(mouse_pos):  # quickbar-se
       return

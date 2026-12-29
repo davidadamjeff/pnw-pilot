@@ -19,6 +19,7 @@ from opendbc.car.fw_versions import ObdCallback
 from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
+from openpilot.selfdrive.controls.lib.parkview_se import ParkSensors  # parkview-se
 from openpilot.selfdrive.controls.lib.teslalimit_se import TeslaLimit  # teslalimit-se
 from openpilot.selfdrive.controls.lib.uss_pnw import UltrasonicSides, blindspot as uss_blindspot  # ussassist-se
 from openpilot.selfdrive.car.brake_after_gas_se import attach as attach_brake_after_gas
@@ -475,6 +476,17 @@ class Car:
       except Exception:
         pass
 
+  def _park_step(self, CS, RD) -> None:
+    """parkview-se: all ten parking sensors + the radar points close ahead -> the reversing view (display only)."""
+    if not hasattr(self, "_uss"):                # not a car with these sensors, or no CAN yet
+      return
+    if not hasattr(self, "_park"):
+      self._park = ParkSensors()
+    now = time.monotonic()
+    val = self._park.step(self._uss, RD.points if RD is not None else None, CS.vEgo, now)
+    if val is not None and any(d is not None for d in val["d"]):
+      self._uss_mem.put_nonblocking("ParkSensors", val)
+
   def _tesla_limit_step(self, can_list) -> None:
     """teslalimit-se: the speed limit the Tesla shows -> speedadjust (read-only, Tesla only)."""
     if self.CP.brand != "tesla":
@@ -532,6 +544,13 @@ class Car:
 
     # Update radar tracks from CAN
     RD: structs.RadarDataT | None = self.RI.update(can_list)
+    try:
+      self._park_step(CS, RD)
+    except Exception:
+      # display only: never let it stop carState. Logged once; the screen then shows openpilot's own "Reverse" text.
+      if not getattr(self, "_park_err", False):
+        self._park_err = True
+        cloudlog.exception("parkview-se: step failed, no reversing view")
 
     self.sm.update(0)
 
