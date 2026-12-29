@@ -365,6 +365,7 @@ class RadarD:
     self._radar_ok_n = 0
     self._vision_only_n = 0
     self._keep, self._keep_t = None, -1e9        # keeplead-se
+    self._map, self._map_off = None, False       # radarmap-se
     self._confirm: list[LeadConfirm] | None = [LeadConfirm(), LeadConfirm()]     # leadconfirm-se, one per lead slot
 
   def _update_vision_only(self, errors) -> None:
@@ -453,6 +454,7 @@ class RadarD:
                           vision_filter=self.vision_lead_filters[1])
       self.radar_state.leadTwo = self._confirmed_lead(1, lead_two, leads_v3[1].prob, path)
     self._adjlane_shadow(sm, lead_tracks)
+    self._radarmap_shadow(sm, lead_tracks)
 
   def _confirmed_lead(self, i: int, lead: dict, prob: float, path) -> dict:
     """leadconfirm-se: a new car far ahead counts once the camera has seen it for a moment (see leadconfirm_se)."""
@@ -544,6 +546,23 @@ class RadarD:
     except Exception:
       cloudlog.exception("adjlane shadow failed, off for this drive")
       self._adj_off = True
+
+  def _radarmap_shadow(self, sm, lead_tracks) -> None:
+    """radarmap-se: log of standing things beside and on our path (see radarmap_shadow_se). File only, never touches
+    radarState. Any error turns it off for the rest of the drive."""
+    if self._map_off or self.vision_only:
+      return
+    try:
+      if self._map is None:
+        from openpilot.selfdrive.controls.lib.radarmap_shadow_se import RadarMap
+        self._map = RadarMap()
+      md = sm['modelV2']
+      if len(md.position.x) > 1 and len(md.orientationRate.z):
+        self._map.update(self.current_time, self.v_ego, float(md.orientationRate.z[0]),
+                         [(c.dRel, c.yRel, c.vLead) for c in lead_tracks.values()], (list(md.position.x), list(md.position.y)))
+    except Exception:
+      cloudlog.exception("radarmap shadow failed, off for this drive")
+      self._map_off = True
 
   def publish(self, pm: messaging.PubMaster):
     assert self.radar_state is not None
