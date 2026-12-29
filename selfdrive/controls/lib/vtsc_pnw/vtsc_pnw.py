@@ -28,7 +28,7 @@ def v_safe(curvature: float, a_lat: float = C.A_LAT_TARGET) -> float:
 # A_LAT_TARGET (2.2) made the camera ~6 km/h (wide curves 10-20) faster than him. The curve speed is now the speed at
 # which v^2*k equals the accel he accepts AT that speed. Used for the camera curve and to rescale the map's.
 LAT_PROFILE_V = (40.0 / 3.6, 70.0 / 3.6, 110.0 / 3.6)
-LAT_PROFILE_A = (2.5, 1.8, 1.5)   # 110+: 1.5 not 1.3 -- no log of him limited by a wide curve at speed yet
+LAT_PROFILE_A = (3.0, 2.0, 1.2)   # driver 2026-12-29 (was 2.5, 1.8, 1.5): brisker in town, calmer from ~95 km/h
 LAT_PROFILE_REF = 2.2              # the Tesla SE profile's A_LAT_TARGET: another car's tune scales the table
 
 

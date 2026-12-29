@@ -47,6 +47,12 @@ BAND = 0.3                 # m/s, no rise for less than this
 KEEP_S = 1.5               # s a confirmed curve is kept after the camera stopped seeing it
 KEEP_SHARPER = 2.0         # m/s: a curve this much slower than the kept one needs its own confirmation
 KEEP_GONE = 0.5            # "stopped seeing it": less than this share of its curvature is left ahead
+# mwaycurve-se (driver 2026-12-29: no slowing for curves on the motorway, unless we take an exit with a curve). A curve
+# that needs less than the exit speed cannot be the motorway itself (R < ~300 m), so it is the exit and slows as usual.
+# Any other motorway curve is left alone up to MWAY_LAT: at 130 km/h that is also all openpilot is allowed to steer.
+MWAY_EXIT_V = 80.0 / 3.6         # m/s
+MWAY_EXIT_BLINKER_V = 90.0 / 3.6 # m/s, ... with the blinker on lately
+MWAY_LAT = 3.0                   # m/s^2
 
 
 def interp(x: float, xs, ys) -> float:
@@ -74,6 +80,12 @@ def curve_speed(k: float, scale: float = 1.0) -> float:
   return math.sqrt(scale * as_[-1] / k)
 
 
+def motorway_curve_speed(k: float, scale: float, exit_v: float) -> float:
+  """curve_speed, but on the motorway only an exit's curve (slower than exit_v) limits like on other roads."""
+  v = curve_speed(k, scale)
+  return v if v < exit_v or v == float('inf') else max(v, math.sqrt(MWAY_LAT / k))
+
+
 class CurveProfile:
   def __init__(self) -> None:
     self.reset()
@@ -88,7 +100,7 @@ class CurveProfile:
     self._t = 0.0
     self.bind = (0.0, -1.0, float('inf'), "none")                 # curvature, distance, curve speed, who
 
-  def _want(self, v_ego, curvs, dists, scale, pen, map_pt, lane_change):
+  def _want(self, v_ego, curvs, dists, scale, pen, map_pt, lane_change, exit_v=0.0):
     best, bind = float('inf'), (0.0, -1.0, float('inf'), "none")
 
     def point(k, d, v, room, who):
@@ -97,6 +109,9 @@ class CurveProfile:
       w = math.sqrt(v * v + 2.0 * B * max(room, 0.0))
       if w < best:
         best, bind = w, (k, d, v, who)
+
+    def speed(k):
+      return motorway_curve_speed(k, scale, exit_v) if exit_v > 0.0 else curve_speed(k, scale)
 
     ve = max(v_ego, 3.0)
     town = interp(v_ego, SEEN_V, (1.0, 0.0))
@@ -110,12 +125,12 @@ class CurveProfile:
         k = k / (1.0 - town * (1.0 - interp(d / ve, SEEN_T, SEEN)))
       elif d < LC_NEAR_S * ve and k * ve * ve < LC_LAT_MAX:
         k = min(k, goes_on)
-      v = curve_speed(k, scale)
+      v = speed(k)
       if v < 80.0:
         point(k, d, v, d - LEAD_S * v_ego, "vis")
     if self.lat >= NOW_LAT_MIN and v_ego > 5.0:
       k = self.lat / (v_ego * v_ego)
-      v = curve_speed(k, scale)
+      v = speed(k)
       if v < 80.0:
         point(k, 0.0, v, 0.0, "now")
     if map_pt is not None:
@@ -147,13 +162,14 @@ class CurveProfile:
     return want, bind
 
   def update(self, v_ego: float, v_cruise: float, curvs, dists, lat_now: float, scale: float, dt: float,
-             pen: float = 0.0, map_pt=None, drop: float = DROP, lane_change: bool = False) -> float:
+             pen: float = 0.0, map_pt=None, drop: float = DROP, lane_change: bool = False,
+             exit_v: float = 0.0) -> float:
     """The cap (m/s), <= v_cruise. curvs/dists: the camera path (empty = camera off). lat_now: measured sideways accel.
     map_pt: (curvature, distance, curve speed) of the map curve that passed the map's own checks, or None.
-    lane_change: moving over (or just did): see LC_MIN_V."""
+    lane_change: moving over (or just did): see LC_MIN_V. exit_v: > 0 on the motorway, see MWAY_EXIT_V."""
     lat_now = abs(lat_now) if math.isfinite(lat_now) else 0.0
     self.lat += (lat_now - self.lat) * min(1.0, dt / NOW_TAU)
-    want, bind = self._want(v_ego, curvs, dists, scale, pen, map_pt, lane_change)
+    want, bind = self._want(v_ego, curvs, dists, scale, pen, map_pt, lane_change, exit_v)
     want, bind = self._keep(want, bind, v_ego, dt)
     self._t += dt
     self._asks.append((self._t, want))

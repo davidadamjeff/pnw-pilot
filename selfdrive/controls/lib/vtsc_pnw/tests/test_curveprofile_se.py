@@ -104,7 +104,7 @@ def test_straightening_after_a_lane_change_is_not_a_curve_but_a_ramp_is():
 
 def test_lane_change_on_a_gentle_motorway_bend_is_left_alone():
   v, d = 33.0, [33.0 * t for t in TI]
-  k = [1.1 / (v * v)] * 33                          # 1.1 m/s^2 of path bend: below the 1.5 he accepts at this speed
+  k = [1.1 / (v * v)] * 33                          # 1.1 m/s^2 of path bend: below the 1.2 he accepts at this speed
   caps = {}
   for lc in (False, True):
     p = CP.CurveProfile()
@@ -117,8 +117,75 @@ def test_no_far_correction_on_the_motorway():
   v, d = 35.0, [35.0 * t for t in TI]                 # 17:19 at 126 km/h: a steady 1.3 m/s^2 bend he drives through
   p = CP.CurveProfile()
   for _ in range(40):
-    cap = p.update(v, v, [1.3 / (v * v)] * 33, d, 0.0, 1.0, DT)
+    cap = p.update(v, v, [1.3 / (v * v)] * 33, d, 0.0, 1.0, DT, exit_v=CP.MWAY_EXIT_V)
   assert cap == v
+  p = CP.CurveProfile()
+  for _ in range(40):
+    cap = p.update(v, v, [1.15 / (v * v)] * 33, d, 0.0, 1.0, DT)      # another road: still no far correction
+  assert cap == v
+
+
+# --- mwaycurve-se ---
+@pytest.mark.parametrize("radius,exit_v,slows", [
+  (600, 0.0, True),                      # another road: slows
+  (600, CP.MWAY_EXIT_V, False),          # the motorway itself: 2.2 m/s^2 at 130 km/h, no slowing
+  (600, CP.MWAY_EXIT_BLINKER_V, False),  # ... nor during an overtake (blinker)
+  (300, CP.MWAY_EXIT_BLINKER_V, True),   # an exit with the blinker on
+  (200, CP.MWAY_EXIT_V, True),           # an exit, blinker forgotten
+])
+def test_motorway_curves_only_slow_for_an_exit(radius, exit_v, slows):
+  v = 130 / 3.6
+  d = [v * t for t in TI]
+  p = CP.CurveProfile()
+  for _ in range(100):
+    cap = p.update(v, v, [0.0 if x < 60.0 else 1.0 / radius for x in d], d, 0.0, 1.0, DT, exit_v=exit_v)
+  assert (cap < v - 1.0) == slows
+  if slows and exit_v:
+    assert p.bind[2] == pytest.approx(CP.curve_speed(1.0 / radius), abs=0.01)     # the exit's normal curve speed
+
+
+def test_motorway_never_asks_for_more_than_can_be_steered():
+  assert CP.motorway_curve_speed(1 / 400, 1.0, CP.MWAY_EXIT_V) == pytest.approx(math.sqrt(3.0 * 400))
+  assert CP.motorway_curve_speed(0.0, 1.0, CP.MWAY_EXIT_V) == float("inf")
+
+
+def _mway(road_class, blinker=False):
+  c = T._make_ctrl()
+  now = time.monotonic()
+  c.mem_params = types.SimpleNamespace(get=lambda k, return_default=False: {
+    "MapHighwayClass": road_class, "MapHighwayClassTs": str(now)}.get(k), put_nonblocking=lambda *a: None)
+  c._read_enabled(now)
+  c._blinker = blinker
+  return c
+
+
+def test_controller_knows_the_motorway_from_its_ramp():
+  assert _mway("motorway")._exit_v() == CP.MWAY_EXIT_V
+  assert _mway("motorway", blinker=True)._exit_v() == CP.MWAY_EXIT_BLINKER_V
+  assert _mway("motorwayLink")._exit_v() == 0.0 and _mway("trunk")._exit_v() == 0.0
+  c = _mway("motorway")
+  assert c._shown(30.0) == 0.0 and c._shown(15.0) == 15.0
+  assert _mway("trunk")._shown(30.0) == 30.0
+
+
+def test_the_map_slows_on_the_motorway_only_for_an_exit():
+  from openpilot.selfdrive.controls.lib.vtsc_pnw.tests import test_mapcurve_se as M
+
+  def lowest(road_class, blinker, radius):
+    c = _mway(road_class, blinker)
+    c._map_curves, c._vision_off, c._map_targets = True, True, M.road(150.0, radius)
+    c._cur_lat, c._cur_lon, c._cur_bearing = M.LAT, M.LON, 0.0
+    v = 33.0
+    caps = []
+    for _ in range(40):
+      now = c._gps_fix_ts = time.monotonic()
+      caps.append(c._map_cap(M.model(v, 150.0, radius), v, v, 0.0, DT, now))
+    return min((x for x in caps if x is not None), default=v)
+  assert lowest("trunk", False, 100.0) < 32.5
+  assert lowest("motorway", True, 100.0) < 32.5             # taking the exit
+  assert lowest("motorway", False, 100.0) == 33.0           # an exit we pass
+  assert lowest("trunk", False, 450.0) < 33.0
+  assert lowest("motorway", True, 450.0) == 33.0            # the motorway's own curve, blinker from an overtake
 
 
 def test_map_point_slows_and_lets_go():

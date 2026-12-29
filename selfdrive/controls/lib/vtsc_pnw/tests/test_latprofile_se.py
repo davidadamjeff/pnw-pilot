@@ -5,8 +5,8 @@ KMH = 3.6
 
 
 def test_profile_points():
-  assert abs(lat_profile(30 / KMH) - 2.5) < 1e-9 and abs(lat_profile(70 / KMH) - 1.8) < 1e-9
-  assert abs(lat_profile(150 / KMH) - 1.5) < 1e-9
+  assert abs(lat_profile(30 / KMH) - 3.0) < 1e-9 and abs(lat_profile(70 / KMH) - 2.0) < 1e-9
+  assert abs(lat_profile(150 / KMH) - 1.2) < 1e-9
 
 
 def test_driver_curves():

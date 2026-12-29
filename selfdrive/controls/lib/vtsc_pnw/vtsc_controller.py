@@ -38,7 +38,8 @@ from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_pnw import (
   apex_turn_direction,                                          # descentcurve2pnw
   v_safe_profile, rescale_curve_speed, LAT_PROFILE_REF)         # latprofile-se
 from openpilot.selfdrive.controls.lib.vtsc_pnw.map_curve_se import MapCurve
-from openpilot.selfdrive.controls.lib.vtsc_pnw.curve_profile_se import CurveProfile, LC_HOLD_S, DROP as CURVE_PROFILE_DROP
+from openpilot.selfdrive.controls.lib.vtsc_pnw.curve_profile_se import (
+  CurveProfile, LC_HOLD_S, DROP as CURVE_PROFILE_DROP, MWAY_EXIT_V, MWAY_EXIT_BLINKER_V)
 from openpilot.selfdrive.controls.lib.ces_pnw import ces_pnw_constants as CES
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle   # curveslow-lightning
 
@@ -48,6 +49,7 @@ from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle   # curveslo
 # rule2fixes2pnw: so does the apex turn-direction read (apex_turn_direction), again with its own state.
 MAP_CURVE_ON = True                 # mapcurve2-se: the map as an early hint, checked against the camera path (map_curve_se)
 FLOOR_MAX_LAT = 3.0                 # m/s^2: the posted-limit floor never holds a speed that needs more than this
+MWAY_FREE_ON = True                 # mwaycurve-se: on the motorway only an exit's curve slows the car (curve_profile_se)
 CURVE_PROFILE_ON = True             # curveprofile-se: a speed profile over the whole path replaces the apex states below
 TWISTY_ERR_LOG_S = 60.0
 # rampskip-se: on a motorway, map curves slower than this (raw mapd target) are exit / junction ramps
@@ -132,6 +134,7 @@ class VTSCController:
     self._blinker = False      # rampskip-se: carState blinker within RAMP_BLINKER_HOLD_S, read in _cap
     self._blinker_t = -1e9
     self._is_motorway = False  # rampskip-se: mapd MapHighwayClass motorway / motorway_link (fresh)
+    self._mway_main = False    # mwaycurve-se: on the motorway itself, not its ramps (motorwayLink)
     self._is_freeway = False   # RoadContext == 'freeway' — only floor-at-limit on highways (driver rule 2026-07-01)
     self._floor_err_t = None   # silentexc3pnw: monotonic time of the last logged MapSpeedLimit/RoadContext read failure
     self._floor_err_n = 0      # silentexc3pnw: failed floor-input reads since that log line
@@ -244,6 +247,7 @@ class VTSCController:
           hts = self.mem_params.get("MapHighwayClassTs", return_default=True) if self.mem_params else None
           hts = float(hts.decode() if isinstance(hts, bytes) else (hts or 0.0))
           self._is_motorway = hc in ("motorway", "motorway_link") and time.monotonic() - hts < 10.0
+          self._mway_main = self._is_motorway and hc == "motorway"   # mwaycurve-se
         except Exception as e:
           # silentexc3pnw (Rule 2): was a silent `except Exception:`. Fallback unchanged: no limit and not a freeway, so
           # NO freeway floor at the posted limit -- VTSC may then brake a freeway curve below the limit (the I-90
@@ -253,7 +257,7 @@ class VTSCController:
           # params_keys.h / params_pyx.so mismatch, float() of a non-numeric limit, or RoadContext bytes that are not
           # UTF-8. Logged in the twistyr2pnw style with its own state; this try already sits inside _read_enabled's own
           # except.
-          self._speed_limit, self._is_freeway = 0.0, False
+          self._speed_limit, self._is_freeway, self._mway_main = 0.0, False, False
           self._floor_err_n += 1
           if self._floor_err_t is None or now - self._floor_err_t >= TWISTY_ERR_LOG_S:
             cloudlog.exception(f"VTSC: MapSpeedLimit/RoadContext unreadable ({type(e).__name__}) -- NO freeway floor at " +
@@ -366,6 +370,17 @@ class VTSCController:
     if 0.0 < v_curve < RAMP_CAM_CONFIRM_V:
       return 0.0
     return RAMP_SKIP_V
+
+  def _exit_v(self) -> float:
+    """mwaycurve-se: on the motorway, only curves slower than this (m/s) slow the car: an exit. 0 = not on a motorway."""
+    if not (MWAY_FREE_ON and getattr(self, "_mway_main", False)):
+      return 0.0
+    return MWAY_EXIT_BLINKER_V if self._blinker else MWAY_EXIT_V
+
+  def _shown(self, v) -> float:
+    """mwaycurve-se: a motorway curve that will not slow the car is not shown on the screen either (0 = none)."""
+    exit_v = self._exit_v()
+    return 0.0 if 0.0 < exit_v <= float(v) and self._profile.bind[3] == "none" else float(v)
 
   def _cam_veto(self, mv, md, v_ego, v_curve) -> bool:
     """camveto-se: True when the camera sees straight road well past a sharp map curve (another road's curve)."""
@@ -662,9 +677,10 @@ class VTSCController:
       # planning (processNotRunning -> disengage, no re-engage) on both cars until a manager restart. The loud
       # rate-limited log, with the exception type, is what keeps this from being silent.
       try:
-        v_cruise = twisty_section_cap(self._map_targets, self._cur_lat, self._cur_lon,
-                                      v_cruise, v_ego, horizon_m, pitch,
-                                      cur_bearing=self._cur_bearing if v_ego > 5.0 else None)   # behindmap-se
+        if self._exit_v() <= 0.0:                 # mwaycurve-se: not on the motorway
+          v_cruise = twisty_section_cap(self._map_targets, self._cur_lat, self._cur_lon,
+                                        v_cruise, v_ego, horizon_m, pitch,
+                                        cur_bearing=self._cur_bearing if v_ego > 5.0 else None)   # behindmap-se
       except Exception as e:
         self._twisty_err_n += 1
         if self._twisty_err_t is None or now - self._twisty_err_t >= TWISTY_ERR_LOG_S:
@@ -830,7 +846,7 @@ class VTSCController:
     self._applied = self._profile.update(
       v_ego, v_cruise, curvs, dists, 0.0 if self._vision_off else self._yaw_lat, self.tune['A_LAT_TARGET'] / LAT_PROFILE_REF,
       dt, pen=pen, map_pt=(k_apex, d_apex, v_curve + pen) if by_map else None, drop=drop,
-      lane_change=self._moving_over(model, now))
+      lane_change=self._moving_over(model, now), exit_v=self._exit_v())
     k, d, v, who = self._profile.bind
     self._tele_prof = who
     map_cap = self._map_cap(model, v_ego, v_cruise, pen, dt, now) if MAP_CURVE_ON else None
@@ -856,13 +872,18 @@ class VTSCController:
       mc.reset()
       return None
     a = self.tune['A_LAT_TARGET']
+    exit_v = self._exit_v()
 
     def speed(v):                                          # mapd's speed -> the driver's own sideways accel, minus rain
-      return max((rescale_curve_speed(v, a, a / LAT_PROFILE_REF) if LAT_PROFILE_ON else v) - pen, C.V_MIN)
+      vc = rescale_curve_speed(v, a, a / LAT_PROFILE_REF) if LAT_PROFILE_ON else v
+      return float('inf') if 0.0 < exit_v <= vc else max(vc - pen, C.V_MIN)   # mwaycurve-se: the motorway's own curve
     try:
       vis = self._tele_vis_v if self._tele_vis_v > 0.0 else float('inf')
+      min_raw_v = self._ramp_skip_v(v_ego, vis)
+      if exit_v > 0.0 and min_raw_v > 0.0:                 # mwaycurve-se: no blinker, no exit seen -> nothing from the map
+        min_raw_v = float('inf')
       return mc.update(self._map_targets, self._cur_lat, self._cur_lon, self._cur_bearing, now - self._gps_fix_ts, model,
-                       v_ego, v_cruise, dt, rescale=speed, min_raw_v=self._ramp_skip_v(v_ego, vis), blinker=self._blinker,
+                       v_ego, v_cruise, dt, rescale=speed, min_raw_v=min_raw_v, blinker=self._blinker,
                        camera_on=not self._vision_off)
     except Exception:                                      # the camera's curve speed goes on without the map
       self._map_curve_err = True
@@ -979,7 +1000,7 @@ class VTSCController:
         # mapcurv2pnw: measured map curvature + what it would advise (m/s). Telemetry only.
         "mapK": round(float(self._tele_mapk), 5),
         "mapKD": round(float(self._tele_mapk_d), 0),
-        "mapKV": round(float(self._tele_mapk_v), 1),
+        "mapKV": round(self._shown(self._tele_mapk_v), 1),
         "mapKN": int(self._tele_mapk_n),
         "mapKAhead": bool(self._tele_mapk_ahead),
         # waysel2pnw: these MUST go on THIS dict, not self.msg. self.msg feeds the cereal publisher,
@@ -1007,5 +1028,5 @@ class VTSCController:
         "timeToApex": _fin(self.msg.get("timeToApex", -1.0), 2, -1.0),
         "visK": round(float(self._tele_vis_k), 5),
         "visD": round(float(self._tele_vis_d), 0),
-        "visV": round(float(self._tele_vis_v), 1),
+        "visV": round(self._shown(self._tele_vis_v), 1),
       }
