@@ -19,6 +19,7 @@ from opendbc.car.fw_versions import ObdCallback
 from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
+from openpilot.selfdrive.controls.lib.teslalimit_se import TeslaLimit  # teslalimit-se
 from openpilot.selfdrive.controls.lib.uss_pnw import UltrasonicSides, blindspot as uss_blindspot  # ussassist-se
 from openpilot.selfdrive.car.brake_after_gas_se import attach as attach_brake_after_gas
 from openpilot.selfdrive.car.cruise import VCruiseHelper
@@ -474,6 +475,19 @@ class Car:
       except Exception:
         pass
 
+  def _tesla_limit_step(self, can_list) -> None:
+    """teslalimit-se: the speed limit the Tesla shows -> speedadjust (read-only, Tesla only)."""
+    if self.CP.brand != "tesla":
+      return
+    if not hasattr(self, "_tesla_limit"):
+      self._tesla_limit = TeslaLimit()
+      self._tesla_limit_mem = Params("/dev/shm/params")
+    now = time.monotonic()
+    self._tesla_limit.update(can_list, now)
+    val = self._tesla_limit.publish(now)
+    if val is not None:
+      self._tesla_limit_mem.put_nonblocking("TeslaSpeedLimit", val)
+
   def _uss_step(self, can_list, CS) -> None:
     if not hasattr(self, "_uss"):
       self._uss = UltrasonicSides()
@@ -507,6 +521,14 @@ class Car:
       self._uss_step(can_list, CS)
     except Exception:
       pass
+
+    try:
+      self._tesla_limit_step(can_list)
+    except Exception:
+      # carState must never stop for this: without it speedadjust runs on the map limit alone. Logged once.
+      if not getattr(self, "_tesla_limit_err", False):
+        self._tesla_limit_err = True
+        cloudlog.exception("teslalimit-se: step failed, running on the map limit alone")
 
     # Update radar tracks from CAN
     RD: structs.RadarDataT | None = self.RI.update(can_list)

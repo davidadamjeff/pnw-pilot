@@ -62,7 +62,8 @@ DESCRIPTIONS = {
     "Automatically reduce your cruise speed. Off = no change. Police = when a police report is about " +
     "30 seconds ahead, ease down to the speed limit + 7 km/h, then return to your set speed once past. " +
     "Police + Limits = also ease down to the new limit + 7 km/h when the posted limit drops (and restore " +
-    "it when the limit rises). Both modes also ease down to the limit + 7 km/h about 20 seconds before a fixed " +
+    "it when the limit rises). The limit is the lower of the map and the signs the Tesla has read; change your set " +
+    "speed and your value applies until the next lower limit. Both modes also ease down to the limit + 7 km/h about 20 seconds before a fixed " +
     "speed camera (Trafikverket data, Sweden). Only reduces speed, never raises it; requires openpilot longitudinal."
   ),
   'RecordFront': tr_noop("Upload data from the driver facing camera and help improve the driver monitoring algorithm."),

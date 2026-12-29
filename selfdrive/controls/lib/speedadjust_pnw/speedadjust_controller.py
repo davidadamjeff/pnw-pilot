@@ -11,6 +11,9 @@ Selector param `AutoSpeedReduce` (INT, default 0):
   1 = Police         → ease to (posted speed limit + 7 km/h) when a police report is ~30 s ahead
   2 = Police+Limits  → ALSO cap at the new limit + 7 km/h when the posted limit drops
 
+The posted limit is the lower of the map's (`MapSpeedLimit`) and the one the Tesla itself shows, i.e. the signs it has
+read (`TeslaSpeedLimit`, teslalimit-se). A set change by the driver wins over it until the next lower limit.
+
 Works in BOTH Chill and Experimental (it caps `v_cruise`, which both modes honour). The RETURNED cap
 only ever feeds the op-long MPC path, so `cap()`'s return value stays exactly what it always was —
 `v_cruise` unchanged whenever openpilot does not own longitudinal (op-long off), so this function is
@@ -134,6 +137,7 @@ import math
 import time
 
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.controls.lib.teslalimit_se import LimitMerge, parse as parse_tesla_limit  # teslalimit-se
 
 MPH_TO_MS = 0.44704
 MILE_M = 1609.344
@@ -326,6 +330,8 @@ class SpeedAdjustController:
     self._mode_err_t = None      # silentexc2pnw: monotonic time of the last logged AutoSpeedReduce read failure (None = never)
     self._mode_err_n = 0         # silentexc2pnw: failed AutoSpeedReduce reads since that log line
     self._sl = 0.0                # current posted limit (m/s); 0 = unknown
+    self._merge_limit = LimitMerge()   # teslalimit-se
+    self._tl_err = False
     self._sl_err_t = None         # silentexc3pnw: monotonic time of the last logged MapSpeedLimit read failure (None = never)
     self._sl_err_n = 0            # silentexc3pnw: failed MapSpeedLimit reads since that log line
     self._sl_valid_t = -1e9       # monotonic time of the last VALID limit read (for the dropout hold)
@@ -430,6 +436,18 @@ class SpeedAdjustController:
     self._la_zone_restore = None # F2: after an aborted look-ahead that a real drop joined, restore up to that zone's speed
 
   # ---- input reads (params only; ~1 Hz) -------------------------------------
+  def _read_tesla_limit(self, now: float) -> float:
+    """teslalimit-se: the limit the Tesla shows (m/s), 0 = unknown -> the map limit alone, as before."""
+    if self.mem_params is None:
+      return 0.0
+    try:
+      return parse_tesla_limit(self.mem_params.get("TeslaSpeedLimit"), now)
+    except Exception:
+      if not self._tl_err:                     # plannerd is restart_if_crash=False: never raise. Logged once.
+        self._tl_err = True
+        cloudlog.exception("speedadjust: TeslaSpeedLimit unreadable -- running on the map limit alone")
+      return 0.0
+
   def _read_speed_limit(self) -> float:
     """Current posted limit (m/s), 0 = unknown. A limit that was valid within the last SL_HOLD_S is
     HELD through read dropouts — the map limit flickering valid<->unknown at ~1 Hz turned the cap
@@ -459,6 +477,7 @@ class SpeedAdjustController:
       if not math.isfinite(sl) or sl <= 0.0 or sl > SANE_MAX_SL:   # reject unknown / NaN / garbage-high
         sl = 0.0
     now = time.monotonic()
+    sl = self._merge_limit(sl, self._read_tesla_limit(now), now)   # teslalimit-se: the signs the Tesla has read
     self._sl_raw = sl                          # limitahead2pnw: the look-ahead judges the drop on the raw reading
     if sl > 0.0:
       self._sl_valid_t = now
