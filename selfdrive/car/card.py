@@ -20,6 +20,7 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.controls.lib.parkview_se import ParkSensors  # parkview-se
+from openpilot.selfdrive.controls.lib.radarheight_se import HighPoints  # radarheight-se
 from openpilot.selfdrive.controls.lib.teslalimit_se import TeslaLimit  # teslalimit-se
 from openpilot.selfdrive.controls.lib.uss_pnw import UltrasonicSides, blindspot as uss_blindspot  # ussassist-se
 from openpilot.selfdrive.car.brake_after_gas_se import attach as attach_brake_after_gas
@@ -487,6 +488,22 @@ class Car:
     if val is not None and any(d is not None for d in val["d"]):
       self._uss_mem.put_nonblocking("ParkSensors", val)
 
+  def _high_step(self) -> None:
+    """radarheight-se: radar track ids that hang above the road -> the silent radar map in radard (log only). Any error
+    turns it off for the rest of the drive: the map then works without heights, and carState never notices."""
+    if getattr(self, "_high_off", False):
+      return
+    try:
+      if not hasattr(self, "_high"):
+        self._high = HighPoints()
+        self._high_mem = Params("/dev/shm/params")
+      val = self._high.step(self.RI, time.monotonic())
+      if val is not None:
+        self._high_mem.put_nonblocking("RadarHigh", val)
+    except Exception:
+      self._high_off = True
+      cloudlog.exception("radarheight-se: off for this drive")
+
   def _tesla_limit_step(self, can_list) -> None:
     """teslalimit-se: the speed limit the Tesla shows -> speedadjust (read-only, Tesla only)."""
     if self.CP.brand != "tesla":
@@ -551,6 +568,7 @@ class Car:
       if not getattr(self, "_park_err", False):
         self._park_err = True
         cloudlog.exception("parkview-se: step failed, no reversing view")
+    self._high_step()
 
     self.sm.update(0)
 

@@ -297,6 +297,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"RgState", {CLEAR_ON_MANAGER_START, JSON}},     // rgasse-se: controlsd -> UI, mem-param
     {"RgChoice", {CLEAR_ON_MANAGER_START, JSON}},    // rgasse-se: UI -> controlsd (side + monotonic time), mem-param
     {"TeslaSpeedLimit", {CLEAR_ON_MANAGER_START, JSON}}, // teslalimit-se: card -> speedadjust, the limit the Tesla shows (signs), mem-param
+    {"RadarHigh", {CLEAR_ON_MANAGER_START, JSON}},   // radarheight-se: card -> radard, radar track ids above the road (log only), mem-param
     {"ParkSensors", {CLEAR_ON_MANAGER_START, JSON}}, // parkview-se: card -> UI, all twelve parking sensors + near radar points, mem-param
     {"UltrasonicSides", {CLEAR_ON_MANAGER_START, JSON}}, // ussassist-se: card -> controlsd side distances, mem-param
     {"HaUploadAbroad", {PERSISTENT, BOOL, "0"}},     // haupload-se: mobile-data upload outside Sweden too. Off = mobile data only in Sweden (GPS).

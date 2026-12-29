@@ -22,6 +22,7 @@ CELL = 0.5                    # m
 KEEP_S = 2.0                  # s of radar put together
 NEED = 6                      # points in a square
 STILL = 1.0                   # m/s over ground: standing
+HIGH_LAT = 1.5                # m from our path where a high point is left out (radarheight_se): a high wall beside us stays
 D_MIN, D_MAX, SIDE = 1.0, 80.0, 10.0       # m
 MIN_V = 5.0                   # m/s: slower than this, no map
 PERIOD_S = 0.5
@@ -60,7 +61,7 @@ class RadarMap:
     return self.x + x * c - y * s, self.y + x * s + y * c
 
   def update(self, t: float, v_ego: float, yaw_right: float, tracks, path) -> None:
-    """tracks: (dRel, yRel (+ left), speed over ground). path: (x[], y[]) of the model, y + right. yaw_right: rad/s."""
+    """tracks: (dRel, yRel (+ left), speed over ground, hangs above the road). path: (x[], y[]) of the model, y + right. yaw_right: rad/s."""
     dt, self.t = (t - self.t if self.t is not None else 0.0), t
     if not 0.0 <= dt < 0.5 or not all(map(math.isfinite, (v_ego, yaw_right))):
       self.pts.clear()                                   # a gap: we do not know how we moved
@@ -70,7 +71,8 @@ class RadarMap:
     self.x += v_ego * dt * math.cos(self.h)
     self.y += v_ego * dt * math.sin(self.h)
     self.km += v_ego * dt / 1000.0
-    p = [(d + RADAR_TO_CAMERA, -y) for d, y, v in tracks if abs(v) < STILL and D_MIN < d < D_MAX and abs(y) < SIDE]
+    p = [(d + RADAR_TO_CAMERA, -y) for d, y, v, up in tracks if abs(v) < STILL and D_MIN < d < D_MAX and abs(y) < SIDE
+         and not (up and abs(-y - np.interp(d + RADAR_TO_CAMERA, *path)) < HIGH_LAT)]
     if p:
       self.pts.append((t, *self._to_fixed(*np.array(p).T)))
     while self.pts and self.pts[0][0] < t - KEEP_S:

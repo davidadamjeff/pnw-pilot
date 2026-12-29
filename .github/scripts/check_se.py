@@ -69,6 +69,7 @@ MARKERS = {
   "selfdrive/ui/soundd.py": ["def soft_chime", "SoftChimes"],
   "selfdrive/ui/onroad/quick_bar.py": ["NightDimSE", "_side_seen", "SideRadarSE", "CONFIRM_S", "COL_TOP", "class QuickBar", "OnroadCycleRequested", "VtscMapCurves", "DisableVtscVision", "TeslaRadarSE"],
   "selfdrive/controls/lib/vtsc_pnw/vtsc_pnw.py": ["min_raw_v", "def _behind", "behindmap-se"],
+  "selfdrive/controls/lib/radarheight_se.py": ["class HighPoints", "class HighReader"],
   "selfdrive/controls/lib/radarmap_shadow_se.py": ["class RadarMap", "LOG_PATH = ", "_driven_over"],
   "selfdrive/controls/lib/adjlane_shadow_se.py": ["TRACE_PATH", "trace.append(", "self.lc_crossed", "loff", "CUTIN_EDGE_FAST_M", "live_risk", "self.live = ", "class AdjLaneShadow", "cutin_nowarn"],
   "selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py": ["stop_shift=0.0", "sh0 = float(stop_shift)"],

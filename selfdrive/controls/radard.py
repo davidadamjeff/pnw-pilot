@@ -555,11 +555,14 @@ class RadarD:
     try:
       if self._map is None:
         from openpilot.selfdrive.controls.lib.radarmap_shadow_se import RadarMap
+        from openpilot.selfdrive.controls.lib.radarheight_se import HighReader
         self._map = RadarMap()
+        self._high = HighReader()
       md = sm['modelV2']
       if len(md.position.x) > 1 and len(md.orientationRate.z):
+        high = self._high.ids()
         self._map.update(self.current_time, self.v_ego, float(md.orientationRate.z[0]),
-                         [(c.dRel, c.yRel, c.vLead) for c in lead_tracks.values()], (list(md.position.x), list(md.position.y)))
+                         [(c.dRel, c.yRel, c.vLead, i in high) for i, c in lead_tracks.items()], (list(md.position.x), list(md.position.y)))
     except Exception:
       cloudlog.exception("radarmap shadow failed, off for this drive")
       self._map_off = True
