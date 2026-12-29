@@ -478,10 +478,9 @@ class VTSCController:
     return out
 
   def _path_log(self, sm, v_cruise: float, v_ego: float, out: float) -> None:
-    """pathmatch-se / curveshadow-se (driver 2026-12-22, SHADOW ONLY -- driving unchanged). 2 Hz jsonl, while the
+    """curveshadow-se (driver 2026-12-22, log only -- driving unchanged). 2 Hz jsonl, while the
     map or the camera asks for a curve speed or sees a curve, or the car is in one (|lat acc| >= 0.4), engaged OR not:
     * what the camera alone and the map alone want (target, distance, decel needed to make it);
-    * whether the map's curve lies on the model's predicted (green) path (path_match_se) -- "map, if right road";
     * what actually happened: speed, accel, lateral accel, engaged, the driver's gas/brake/steer -- so the driver's
       own curve driving (Dashcam or override) can be compared with both."""
     now = time.monotonic()
@@ -502,13 +501,8 @@ class VTSCController:
     if not (map_wants or cam_wants or cam_sees or abs(lat) >= 0.4):
       return
     self._pl_t = now
-    from openpilot.selfdrive.controls.lib.vtsc_pnw.path_match_se import map_path_match
     from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_pnw import required_decel
-    res = None
     age = 0.0 if self._gps_fix_ts is None else min(max(now - self._gps_fix_ts, 0.0), 2.0)
-    if map_wants and self._map_targets:
-      res = map_path_match(self._map_targets, self._cur_lat, self._cur_lon, self._cur_bearing, v_ego * age,
-                           list(md.position.x), list(md.position.y))
     cs = sm['carState']
     try:
       en = bool(sm['selfdriveState'].enabled)
@@ -531,8 +525,6 @@ class VTSCController:
            "a_map": round(required_decel(v_ego, map_raw, map_d), 2) if map_wants else 0.0,
            "lat_gps": None if self._cur_lat is None else round(self._cur_lat, 5),
            "lon_gps": None if self._cur_lon is None else round(self._cur_lon, 5), "age": round(age, 2)}
-    if res is not None:
-      rec["path"] = res
     with open(path, "a") as f:
       f.write(json.dumps(rec) + "\n")
 
