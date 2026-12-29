@@ -93,3 +93,44 @@ def test_a_junction_turn_needs_the_blinker_or_the_camera():
   kw = dict(start=200.0, radius=20.0, cam=lambda left, v: model(v, left, None), v0=16.0)
   assert all(cap is None for left, _, cap, _ in drive(**kw))
   assert any(cap is not None for left, _, cap, _ in drive(blinker=True, **kw))
+
+
+def ramp(remember, lost=(280.0, 170.0), v0=74 / 3.6, v_set=105 / 3.6, radius=95.0, cam=None):
+  """2026-12-29 12:43: the map loses the curve between lost[0] and lost[1] m before it, the car wants to speed up."""
+  mc, x, v, out, start, pts = MC.MapCurve(), 0.0, v0, [], 300.0, road(300.0, radius)
+  while x < start:
+    left = start - x
+    p = road(5000.0, radius) if lost[1] < left < lost[0] else pts
+    seen = cam(left, v) if cam else model(v, left if left < 130.0 else 1e4, radius)
+    cap = mc.update(p, LAT + math.degrees(x / 6371000.0), LON, 0.0, 0.0, seen, v, v_set, DT, remember=remember)
+    v += max(min((cap if cap is not None else v_set) - v, 1.3 * DT), -1.5 * DT)
+    x += v * DT
+    out.append((left, v, cap, mc.say))
+  return out
+
+
+def test_ramp_1243_no_speeding_up_towards_a_curve_the_map_just_showed():
+  new, old, vc = ramp(True), ramp(False), math.sqrt(2.4 * 95.0)
+  assert any(say == "kept" for _, _, _, say in new)
+  # while the map has lost it: never faster than what slows softly (PLAN_A) in time, or than we were going
+  at_loss = next(v for left, v, _, _ in new if left < 280.0)
+  assert all(v <= max(at_loss, math.sqrt(vc ** 2 + 2.0 * MC.PLAN_A * max(left - v, 0.0))) + 0.7
+             for left, v, _, say in new if say == "kept")
+  assert max(v for _, v, _, _ in old) > max(v for _, v, _, _ in new) + 8 / 3.6            # what it did
+  assert new[-1][1] < vc + 1.5
+
+
+def test_a_lost_curve_holds_the_speed_but_never_brakes_and_is_forgotten():
+  o = ramp(True, lost=(280.0, -1.0), cam=lambda left, v: model(v, left, None))
+  assert min(v for _, v, _, _ in o) >= 74 / 3.6 - 0.1
+  assert o[-1][1] > 85 / 3.6
+
+
+def test_a_late_curve_the_camera_agrees_with_gets_more_brake():
+  def hardest(dist):
+    mc, v, caps = MC.MapCurve(), 95 / 3.6, []
+    for _ in range(20):
+      caps.append(mc.update(road(dist, 80.0), LAT, LON, 0.0, 0.0, model(v, dist, 80.0), v, v, DT))
+    return max((a - b) / DT for a, b in zip(caps, caps[1:], strict=False))
+  assert hardest(120.0) == pytest.approx(MC.LATE_A, abs=0.05)
+  assert hardest(280.0) <= MC.BRAKE_A + 0.05

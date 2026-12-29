@@ -884,7 +884,7 @@ class VTSCController:
         min_raw_v = float('inf')
       return mc.update(self._map_targets, self._cur_lat, self._cur_lon, self._cur_bearing, now - self._gps_fix_ts, model,
                        v_ego, v_cruise, dt, rescale=speed, min_raw_v=min_raw_v, blinker=self._blinker,
-                       camera_on=not self._vision_off)
+                       camera_on=not self._vision_off, remember=exit_v <= 0.0)
     except Exception:                                      # the camera's curve speed goes on without the map
       self._map_curve_err = True
       mc.reset()

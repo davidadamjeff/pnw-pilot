@@ -28,6 +28,14 @@ JUNCTION_V = 35.0 / 3.6    # slower than this = a turn at a junction: only with 
 PLAN_A = 0.6               # m/s^2 the slowing is planned with
 EASE_A = 0.6               # m/s^2 at most while only the map knows
 BRAKE_A = 1.0              # m/s^2 at most once the camera agrees
+# rampgas-se (2026-12-29 12:43, a ramp with R ~100 m): the map showed the curve 291 m ahead, lost it for 5 s while it guessed
+# another way, and we sped up from 74 to 97 km/h into it; then 1.0 m/s^2 was too little. A curve the map has just shown is
+# remembered: no speeding up towards it (no braking either). And with the camera agreeing, a late curve may take more.
+LATE_A = 2.0               # m/s^2 at most when the camera agrees and the curve needs it
+LATE_K = 1.15              # ... this much of what it needs
+MEM_S = 6.0                # s a lost curve is remembered
+MEM_NEAR = 60.0            # m: nearer than this the camera decides alone
+MEM_MIN_V = 35.0 / 3.6     # slower than this in the map = a junction, not remembered (JUNCTION_V)
 RELAX_A = 1.2              # m/s^2 the cap rises with
 END_LEAD_S = 1.0           # be done this long before the curve
 T_IDXS = [10.0 * (i / 32.0) ** 2 for i in range(33)]
@@ -114,14 +122,34 @@ class MapCurve:
     self.say = ""                # the answer for the curve that limits (telemetry)
     self.at = (0.0, 0.0)         # its distance and speed
     self._no_t = 0.0
+    self._mem = None             # [distance, curve speed, age, speed held] of the curve the map showed last
 
   def reset(self) -> None:
-    self.cap, self.say, self._no_t = None, "", 0.0
+    self.cap, self.say, self._no_t, self._mem = None, "", 0.0, None
+
+  def _remember(self, bend, v_ego, dt):
+    """The speed to hold for a curve the map has just lost, or None. bend: (distance, curve speed) it shows now."""
+    if bend is not None:
+      if self._mem is None or bend[1] < self._mem[1] + 2.0 or bend[0] < self._mem[0] - BEND_GAP_M or self._mem[2] > MEM_S:
+        self._mem = [bend[0], bend[1], 0.0, None]
+        return None
+    m = self._mem
+    if m is None:
+      return None
+    m[0] -= v_ego * dt
+    m[2] += dt
+    if m[2] > MEM_S or m[0] < MEM_NEAR:
+      self._mem = None
+      return None
+    if m[3] is None:
+      m[3] = v_ego
+    return max(m[3], math.sqrt(m[1] * m[1] + 2.0 * PLAN_A * max(m[0] - END_LEAD_S * v_ego, 0.0)))
 
   def update(self, points, lat, lon, bearing, age, model, v_ego, v_set, dt, rescale=None, min_raw_v=0.0, blinker=False,
-             camera_on=True):
+             camera_on=True, remember=True):
     """Speed cap from the map, or None."""
     want, brake, say, at = None, EASE_A, "", (0.0, 0.0)
+    shown = None
     road = None
     if points and lat is not None and lon is not None and bearing is not None and 0.0 <= age <= MAX_AGE and v_ego > 5.0:
       road = road_ahead(points, lat, lon, bearing, age * v_ego)
@@ -143,16 +171,28 @@ class MapCurve:
         w, s, vc, raw = min(bend)
         if a == "no":
           seen_no = True
+          self._mem = None
           if self._no_t + dt >= NO_S or self.cap is None:
             continue
         if raw < JUNCTION_V and a != "agree" and not blinker and camera_on:
           continue
         want, say, at = w, a, (s, vc)
+        shown = (s, vc) if raw >= MEM_MIN_V else None
         brake = BRAKE_A if a == "agree" or not camera_on else EASE_A
+        if a == "agree":
+          need = (v_ego * v_ego - vc * vc) / (2.0 * max(s - END_LEAD_S * v_ego, 10.0))
+          if need > BRAKE_A:
+            brake = min(LATE_K * need, LATE_A)
         break
       self._no_t = self._no_t + dt if seen_no else 0.0
     else:
       self._no_t = 0.0
+    if not remember:
+      self._mem = None
+    else:
+      kept = self._remember(shown, v_ego, dt)
+      if kept is not None and kept < v_set and (want is None or kept < want):
+        want, brake, say, at = kept, EASE_A, "kept", (self._mem[0], self._mem[1])
     prev = self.cap
     if want is not None and want < v_ego + 1.0:
       start = v_ego if prev is None else min(prev, v_ego + 1.0)
