@@ -464,7 +464,8 @@ class LongitudinalPlanner:
       output_a_target = output_a_target_mpc
       self.output_should_stop = output_should_stop_mpc
 
-    down = 0.15 if self.side_cap is not None or rc_cap is not None else 0.05       # a car cutting in: off the gas at once
+    # a car cutting in: off the gas at once; cutsure-se: only a lift-off asked for -> softly
+    down = 0.15 if (self.side_cap is not None and self.side_cap != -self.veh.SR_CUT_COAST) or rc_cap is not None else 0.05
     accel_clip[1] = max(accel_clip[1], self.prev_accel_clip[1] - down)
     if down > 0.05:
       self.prev_accel_clip[1] = min(self.prev_accel_clip[1], accel_clip[1] + 0.05)

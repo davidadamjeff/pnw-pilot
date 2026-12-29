@@ -38,6 +38,9 @@ CUTIN_LATV = 0.35           # m/s ... and moving toward it this fast, or already
 # cutin2-se (bookmark 15:08:01, 128 km/h): a right-lane car at 30 m moved left at ~1 m/s from 1.9 m (its centre to
 # our line); the 0.9 m rule fired only at 0.4 m, as it crossed. A faster sideways move counts from further out.
 CUTIN_EDGE_FAST_M = 1.6     # m
+# cutsure-se (driver 2026-12-29 "varför bromsar den"): the radar echo wanders across the back of a car we pass in the next
+# lane, up to its width, and looks like it is moving in. 4.7 h of logs: 59 of 71 such brakings were false, 5 with this.
+CUTIN_SURE_M = 0.5          # m to our line: nearer than this it may brake, farther out only a lift-off
 CUTIN_LATV_FAST = 0.6       # m/s (sideways jitter p90 <= 0.2 m within 50 m)
 # ... and before that it braked 126 -> 108 km/h in its lane (behind a slower car) while we did 128: the classic
 # "about to pull out". A slower, braking neighbour car ahead -> no gas (risk only, no braking).
@@ -128,7 +131,7 @@ class AdjLaneShadow:
     Returns the records produced this call (also queued in self.out)."""
     recs = []
     seen = set()
-    live_cut = None             # sideradar-se: (d, vL) of the nearest neighbour car moving into our lane now
+    live_cut = None             # sideradar-se: (d, vL, side, edge) of the neighbour car moving into our lane now
     live_risk = None            # cutin2-se: (d, vL) of the nearest slower, braking neighbour car ahead
     lanes: dict[str, list] = {"left": [], "right": [], "own": []}
     # lclock-se: follow the boundary line through the lane change
@@ -188,8 +191,9 @@ class AdjLaneShadow:
         latv = -(h[-1][1] - h[0][1]) / (h[-1][0] - h[0][0])        # + = moving toward our lane
       moving_in = (edge < CUTIN_EDGE_M and latv > CUTIN_LATV) or (edge < CUTIN_EDGE_FAST_M and latv > CUTIN_LATV_FAST)
       if lane in ("left", "right") and d <= LIVE_D_MAX and moving_in:
-        if live_cut is None or d < live_cut[0]:
-          live_cut = (d, v_lead, 0 if lane == "left" else 1)
+        # cutsure-se: a car at the line goes before a nearer one that only seems to drift
+        if live_cut is None or (edge >= CUTIN_SURE_M, d) < (live_cut[3] >= CUTIN_SURE_M, live_cut[0]):
+          live_cut = (d, v_lead, 0 if lane == "left" else 1, edge)
       if lane in ("left", "right") and d <= RISK_D_MAX and v_lead < v_ego - RISK_SLOWER and a_lead < RISK_DECEL:
         if live_risk is None or d < live_risk[0]:
           live_risk = (d, v_lead, 0 if lane == "left" else 1)

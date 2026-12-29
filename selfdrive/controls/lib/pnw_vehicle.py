@@ -17,6 +17,7 @@ import numpy as np
 
 from cereal import log  # tightfollow2pnw: LongitudinalPersonality enum for the aggressive-only check
 from openpilot.common.swaglog import cloudlog  # rule2fixes2pnw: _load_curve_config failures are logged
+from openpilot.selfdrive.controls.lib.adjlane_shadow_se import CUTIN_SURE_M
 from openpilot.selfdrive.controls.lib.ces_pnw.icbm_shape import MODES as SHAPE_MODES   # curveshape2pnw
 
 # curveslow-lightning: mph<->m/s (no numpy — a plain float; numpy leaked into a capnp setter and
@@ -556,6 +557,8 @@ def display_name(CP) -> str | None:
 
 
 class PnwVehicle:
+  SR_CUT_COAST = _SR_CUT_COAST           # cutsure-se: read by the planner
+
   def __init__(self, CP, live_op_long=None):
     """live_op_long: UI contexts pass ui_state.has_longitudinal_control here — the PERSISTENT
     CarParams the UI reads keeps the PREVIOUS session's opLong until the next onroad fingerprint,
@@ -1245,7 +1248,9 @@ class PnwVehicle:
         if vl < v_ego + 1.0 and (lead_d is None or lead_d > d - 2.0 or between):
           room = d - (_SR_GAP_MIN + 1.0 * vl)
           need = (v_ego - vl) ** 2 / (2.0 * max(room, 5.0)) if vl < v_ego else 0.0
-          caps.append(-min(max(need, _SR_CUT_COAST), _SR_MAX_DECEL))
+          # cutsure-se: not at our line yet -> roll, no brake
+          sure = len(cut) < 4 or float(cut[3]) < CUTIN_SURE_M
+          caps.append(-min(max(need, _SR_CUT_COAST), _SR_MAX_DECEL) if sure else -_SR_CUT_COAST)
       if info.get("risk"):                             # cutin2-se: a slower, braking neighbour ahead: no gas
         caps.append(0.0)
       lc = info.get("lc")

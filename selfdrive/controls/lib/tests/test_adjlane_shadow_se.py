@@ -1,6 +1,7 @@
 """adjlane-se: neighbour-lane radar shadow log (cut-in warning, lane-change target lane)."""
 import numpy as np
-from openpilot.selfdrive.controls.lib.adjlane_shadow_se import AdjLaneShadow
+from openpilot.selfdrive.controls.lib.adjlane_shadow_se import CUTIN_SURE_M, AdjLaneShadow
+from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle
 
 X = list(np.linspace(0.0, 150.0, 33))
 LINES = [(X, [-5.4] * 33), (X, [-1.8] * 33), (X, [1.8] * 33), (X, [5.4] * 33)]   # model frame, + right
@@ -182,3 +183,24 @@ def test_crossing_is_kept_through_one_change(tmp_path):
   sh.lc_crossed, sh.lc_line = True, -1.8
   _run(sh, 0.6, 1.0, lambda t: [], lc=("finish", "right"))
   assert sh.lc_crossed
+
+
+# cutsure-se (driver 2026-12-29 14:34): the echo wanders across the car we pass in the right lane; it never came in
+def _live(tmp_path, tracks, n=16):
+  sh = AdjLaneShadow(str(tmp_path / "a.jsonl"))
+  for i in range(n):
+    sh.update(i * 0.1, 27.5, tracks(i * 0.1), LINES, PROBS, NO_LEAD, "off", "none")
+  return sh.live["cut"]
+
+
+def test_passed_car_with_wandering_echo_only_lifts_off(tmp_path):
+  cut = _live(tmp_path, lambda t: [(7, 28.7 - 5.4 * t, -(3.75 - 0.6 * t), 22.2, 0.0)])
+  assert cut is not None and cut[3] >= CUTIN_SURE_M
+  assert PnwVehicle.side_radar_cap({"t": 1.0, "cut": list(cut)}, 27.5, None, 1.0) == -PnwVehicle.SR_CUT_COAST
+
+
+def test_car_at_the_line_still_brakes_and_goes_first(tmp_path):
+  # 7: nearer, only drifting; 8: about to cross the line
+  cut = _live(tmp_path, lambda t: [(7, 20.0, -(3.75 - 0.6 * t), 22.2, 0.0), (8, 30.0, -(3.3 - 0.75 * t), 22.2, 0.0)], 15)
+  assert cut[0] == 30.0 and cut[3] < CUTIN_SURE_M
+  assert PnwVehicle.side_radar_cap({"t": 1.0, "cut": list(cut)}, 27.5, None, 1.0) < -0.5
