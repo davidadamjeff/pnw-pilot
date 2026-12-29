@@ -141,7 +141,7 @@ def test_echo_rules_front():
 
 def test_each_bumper_ages_on_its_own():
   def frame(addr, cm):
-    return (addr, sum(cm << (9 * i) for i in range(5)).to_bytes(6, "little"), 0)
+    return (addr, sum(cm << (9 * i) for i in range(6)).to_bytes(7, "little"), 0)
   s = UltrasonicSides()
   s.update([(0, [frame(USS_FRONT, 130)]), (0, [frame(USS_FRONT, 130)])], 1.0)
   for i in range(20):

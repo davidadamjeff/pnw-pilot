@@ -1,15 +1,15 @@
 """parkview-se: everything the car senses around it while parking, for the reversing view (driver 2026-12-29).
 
-ParkSensors (card.py): all ten parking-sensor distances + the radar points close ahead -> mem-param `ParkSensors`.
+ParkSensors (card.py): all twelve parking-sensor distances + the radar points close ahead -> mem-param `ParkSensors`.
 ParkMap (UI): turns them into one estimated line around the car. There are no sensors along the doors: there the map
-uses what the bumper sensors saw a moment ago, moved with the car (dead reckoning over a few metres).
+uses what the side sensors saw a moment ago, moved with the car (dead reckoning over a few metres).
 Display only: nothing here steers, brakes or warns.
 
 Car frame: x right, y forward, metres, origin in the middle of the car. Angles: degrees clockwise from straight ahead.
 """
 import math
 
-from openpilot.selfdrive.controls.lib.uss_pnw import NOTHING_CM, STALE_S, USS_FRONT, USS_REAR
+from openpilot.selfdrive.controls.lib.uss_pnw import NOTHING_CM, PER_BUMPER, STALE_S, USS_FRONT, USS_REAR
 
 NOTHING_M = NOTHING_CM / 100.0
 MAX_V = 4.0                      # m/s: published below this only
@@ -22,19 +22,22 @@ REAR_AXLE_Y = -1.45
 WHEELBASE, STEER_RATIO = 2.96, 15.0
 
 # (x, y, direction) in the order of the CAN frames: front left -> right, then rear right -> left = clockwise
-SENSORS = ((-0.93, 2.05, -80.0), (-0.60, 2.40, -35.0), (0.0, 2.49, 0.0), (0.60, 2.40, 35.0), (0.93, 2.05, 80.0),
-           (0.93, -2.05, 100.0), (0.60, -2.40, 145.0), (0.0, -2.49, 180.0), (-0.60, -2.40, 215.0), (-0.93, -2.05, 260.0))
+SENSORS = ((-0.93, 2.05, -80.0), (-0.70, 2.35, -42.0), (-0.27, 2.47, -13.0),
+           (0.27, 2.47, 13.0), (0.70, 2.35, 42.0), (0.93, 2.05, 80.0),
+           (0.93, -2.05, 100.0), (0.70, -2.35, 138.0), (0.27, -2.47, 167.0),
+           (-0.27, -2.47, 193.0), (-0.70, -2.35, 222.0), (-0.93, -2.05, 260.0))
 SIDE_Y = (1.2, 0.4, -0.4, -1.2)  # stations along the doors, memory only
 CONE = 17.0                      # half width of a sensor's view
 
 MEM_S, MEM_TRAVEL = 60.0, 9.0    # how long / how far a remembered point counts
 MEM_MAX_M = 2.5                  # only things this close are worth remembering
+MEM_FROM = (0, 5, 6, 11)         # the four side sensors: what they pass is what ends up along the doors
 MEM_STEP = 0.10                  # m travelled between remembered points
 JUMP_M = 1.5                     # neighbours further apart than this are not the same thing: no line between them
 
 
 class ParkSensors:
-  """The mem-param value: {"d": ten distances in m (5.0 = nothing, None = that bumper is silent), "r": [[ahead, left]], "t"}."""
+  """The mem-param value: {"d": twelve distances in m (5.0 = nothing, None = silent or blocked), "r": [[ahead, left]], "t"}."""
 
   def __init__(self) -> None:
     self._t_pub = -1e9
@@ -53,7 +56,8 @@ class ParkSensors:
     d: list[float | None] = []
     for addr in (USS_FRONT, USS_REAR):
       ok = now - uss.t_addr.get(addr, -1e9) <= STALE_S
-      d += [round(min(uss._robust(addr, i), NOTHING_M), 2) if ok else None for i in range(5)]
+      d += [round(min(uss._robust(addr, i), NOTHING_M), 2) if ok and not uss.no_reading[(addr, i)] else None
+            for i in range(PER_BUMPER)]
     r = [[round(float(p.dRel), 2), round(float(p.yRel), 2)] for p in (self._pts if now - self._pts_t < 0.3 else ())
          if 0.0 < p.dRel < RADAR_MAX_M and abs(p.yRel) < RADAR_SIDE_M and p.trackId in self._seen and
          now - self._seen[p.trackId][0] >= RADAR_MIN_AGE_S]
@@ -68,9 +72,9 @@ def spot(station, dist: float, off: float = 0.0) -> tuple[float, float]:
 class ParkMap:
   """Stations clockwise around the car, each with a distance or None, and whether it is measured right now."""
 
-  STATIONS = SENSORS[:5] + tuple((HALF_W, y, 90.0) for y in SIDE_Y) + SENSORS[5:] + tuple((-HALF_W, -y, 270.0) for y in SIDE_Y)
-  LIVE = tuple(range(5)) + tuple(range(9, 14))      # index in STATIONS of each sensor
-  BACK = (10, 11, 12)                               # the three that look straight back
+  STATIONS = SENSORS[:6] + tuple((HALF_W, y, 90.0) for y in SIDE_Y) + SENSORS[6:] + tuple((-HALF_W, -y, 270.0) for y in SIDE_Y)
+  LIVE = tuple(range(6)) + tuple(range(10, 16))      # index in STATIONS of each sensor
+  BACK = (11, 12, 13, 14)                           # the four that look back
 
   def __init__(self) -> None:
     self.reset()
@@ -79,7 +83,7 @@ class ParkMap:
     self.mem: list[list[float]] = []                # [x, y, t, travel]
     self.travel = 0.0
     self._t = None
-    self._mem_travel = [-1e9] * 10
+    self._mem_travel = [-1e9] * len(SENSORS)
     self.dist: list[float | None] = [None] * len(self.STATIONS)
 
   def move(self, ds: float, steer_deg: float) -> None:
@@ -100,7 +104,7 @@ class ParkMap:
 
     self.mem = [p for p in self.mem if now - p[2] < MEM_S and self.travel - p[3] < MEM_TRAVEL and not self._gone(p, dists)]
     for i, d in enumerate(dists):
-      if d is not None and d < MEM_MAX_M and abs(self.travel - self._mem_travel[i]) >= MEM_STEP:
+      if i in MEM_FROM and d is not None and d < MEM_MAX_M and abs(self.travel - self._mem_travel[i]) >= MEM_STEP:
         self._mem_travel[i] = self.travel
         x, y = spot(SENSORS[i], d)
         self.mem.append([x, y, now, self.travel])

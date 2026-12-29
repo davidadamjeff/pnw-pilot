@@ -1,9 +1,12 @@
 """ussassist-se: Tesla Model S ultrasonic side sensing -> blind-spot hold for lane changes + lean away in lane.
 
 The Model S parking ECU broadcasts its 12 ultrasonic distances on CAN bus 0, also at highway speed:
-  0x20E (front bumper) and 0x22E (rear bumper), 5 fields of 9 bits, little endian, cm, 500 = nothing.
-Mapping found from 2026-12-21 logs (left-lane guardrail, lane changes, video):
-  front [0],[1] = left side, [3],[4] = right side;  rear [3],[4] = left side, [0],[1] = right side.
+  0x20E (front bumper) and 0x22E (rear bumper), 6 fields of 9 bits, little endian, cm,
+  500 = nothing, 1 = closer than it can measure (~15 cm), 0 = blocked, 511 = not available.
+uss12-se (2026-12-29): six per bumper, not five -- front right side and rear left side were never read before. Order
+around the car, clockwise: front [0..5] = left side, left corner, two in the middle, right corner, right side; rear
+[0..5] = right side, right corner, two in the middle, left corner, left side. (Above 60 km/h front [0] and rear [5] see
+the same distance 88 % of the time, front [5] and rear [0] 89 %.)
 Rear right reads 1.2-1.5 m far more often than the others (likely a car close behind), so it only feeds
 the blind-spot check, never the lean.
 
@@ -17,6 +20,8 @@ import numpy as np
 USS_FRONT = 0x20E
 USS_REAR = 0x22E
 NOTHING_CM = 500
+PER_BUMPER = 6
+NO_READING = (0, 511)            # blocked / not available: unknown, counted as nothing
 STALE_S = 0.5
 
 BLINDSPOT_M = 2.5
@@ -60,15 +65,16 @@ LINE_MARGIN = 0.25               # m, always left between the body and the lane 
 
 
 def decode(dat) -> list[int]:
-  x = int.from_bytes(bytes(dat[:6]), 'little')
-  return [(x >> (9 * i)) & 511 for i in range(5)]
+  x = int.from_bytes(bytes(dat[:7]), 'little')
+  return [(x >> (9 * i)) & 511 for i in range(PER_BUMPER)]
 
 
 class UltrasonicSides:
   """Collects 0x20E/0x22E frames; robust per-sensor distance = 2nd lowest of the last 5 readings."""
 
   def __init__(self) -> None:
-    self.hist = {(a, i): deque(maxlen=5) for a in (USS_FRONT, USS_REAR) for i in range(5)}
+    self.hist = {(a, i): deque(maxlen=5) for a in (USS_FRONT, USS_REAR) for i in range(PER_BUMPER)}
+    self.no_reading = dict.fromkeys(self.hist, False)
     self.t_last = -1e9
     self.t_addr: dict[int, float] = {}
 
@@ -76,13 +82,14 @@ class UltrasonicSides:
     for _, frames in can_list:
       for f in frames:
         addr, dat, src = f[0], f[1], f[2]
-        if src == 0 and (addr == USS_FRONT or addr == USS_REAR) and len(dat) >= 6:
+        if src == 0 and (addr == USS_FRONT or addr == USS_REAR) and len(dat) >= 7:
           if now - self.t_addr.get(addr, -1e9) > STALE_S:           # each bumper ages on its own
-            for i in range(5):
+            for i in range(PER_BUMPER):
               self.hist[(addr, i)].clear()
           self.t_addr[addr] = now
           for i, d in enumerate(decode(dat)):
-            self.hist[(addr, i)].append(d)
+            self.no_reading[(addr, i)] = d in NO_READING
+            self.hist[(addr, i)].append(NOTHING_CM if d in NO_READING else d)
           self.t_last = now
 
   def _robust(self, addr: int, i: int) -> float:
@@ -98,8 +105,8 @@ class UltrasonicSides:
       return self._robust(addr, i) if now - self.t_addr.get(addr, -1e9) <= STALE_S else NOTHING_CM / 100.0
     return {
       "lf": min(r(USS_FRONT, 0), r(USS_FRONT, 1)),
-      "rf": min(r(USS_FRONT, 3), r(USS_FRONT, 4)),
-      "lr": min(r(USS_REAR, 3), r(USS_REAR, 4)),
+      "rf": min(r(USS_FRONT, 4), r(USS_FRONT, 5)),
+      "lr": min(r(USS_REAR, 4), r(USS_REAR, 5)),
       "rr": min(r(USS_REAR, 0), r(USS_REAR, 1)),
       "fc": r(USS_FRONT, 2),                         # ussfront-se: front centre (agrees with the radar +-0.2 m)
     }

@@ -1,4 +1,4 @@
-"""parkview-se: the ten sensors, the line around the car, the memory along the doors, and when the view shows."""
+"""parkview-se: the twelve sensors, the line around the car, the memory along the doors, and when the view shows."""
 import math
 from types import SimpleNamespace
 
@@ -8,13 +8,14 @@ from openpilot.selfdrive.controls.lib.parkview_se import (HALF_L, HALF_W, NOTHIN
                                                           ParkViewState, spot)
 from openpilot.selfdrive.controls.lib.uss_pnw import USS_FRONT, USS_REAR
 
-FREE = [NOTHING_M] * 10
+FREE = [NOTHING_M] * 12
 
 
 class FakeUss:
   def __init__(self, front, rear, t_front=10.0, t_rear=10.0):
     self.v = {USS_FRONT: front, USS_REAR: rear}
     self.t_addr = {USS_FRONT: t_front, USS_REAR: t_rear}
+    self.no_reading = {(a, i): False for a in self.v for i in range(6)}
 
   def _robust(self, addr, i):
     return self.v[addr][i]
@@ -24,25 +25,31 @@ def track(i, d, y):
   return SimpleNamespace(trackId=i, dRel=d, yRel=y)
 
 
-def test_all_ten_in_order_and_nothing_is_capped():
-  out = ParkSensors().step(FakeUss([1, 2, 3, 4, 9], [.5, .6, .7, .8, .9]), None, 1.0, 10.0)
-  assert out["d"] == [1, 2, 3, 4, 5.0, .5, .6, .7, .8, .9]
+def test_all_twelve_in_order_and_nothing_is_capped():
+  out = ParkSensors().step(FakeUss([1, 2, 3, 4, 9, .01], [.5, .6, .7, .8, .9, 1.1]), None, 1.0, 10.0)
+  assert out["d"] == [1, 2, 3, 4, 5.0, .01, .5, .6, .7, .8, .9, 1.1]
 
 
 def test_silent_bumper_is_unknown_not_free():
-  out = ParkSensors().step(FakeUss([1] * 5, [1] * 5, t_rear=5.0), None, 1.0, 10.0)
-  assert out["d"] == [1] * 5 + [None] * 5
+  out = ParkSensors().step(FakeUss([1] * 6, [1] * 6, t_rear=5.0), None, 1.0, 10.0)
+  assert out["d"] == [1] * 6 + [None] * 6
+
+
+def test_blocked_sensor_is_unknown_too():
+  u = FakeUss([1] * 6, [1] * 6)
+  u.no_reading[(USS_REAR, 5)] = True
+  assert ParkSensors().step(u, None, 1.0, 10.0)["d"] == [1] * 11 + [None]
 
 
 def test_only_at_low_speed_and_ten_times_a_second():
-  p, u = ParkSensors(), FakeUss([1] * 5, [1] * 5)
+  p, u = ParkSensors(), FakeUss([1] * 6, [1] * 6)
   assert p.step(u, None, 6.0, 10.0) is None
   assert p.step(u, None, 1.0, 10.0) is not None
   assert p.step(u, None, 1.0, 10.05) is None
 
 
 def test_radar_ghost_needs_age_and_survives_ticks_without_radar():
-  p, u = ParkSensors(), FakeUss([1] * 5, [1] * 5)
+  p, u = ParkSensors(), FakeUss([1] * 6, [1] * 6)
   assert p.step(u, [track(7, 2.0, .5)], 1.0, 10.0)["r"] == []
   for k in range(1, 9):
     p.step(u, [track(7, 2.0, .5), track(8, 30.0, 0)], 1.0, 10.0 + k * .05)
@@ -60,7 +67,7 @@ def inside(p):
 @pytest.mark.parametrize("d", [0.1, 0.5, 2.0, 4.9])
 def test_line_goes_all_the_way_round_and_never_through_the_car(d):
   m = ParkMap()
-  m.update([d] * 10, 0.0, True, 0.0, 1.0)
+  m.update([d] * 12, 0.0, True, 0.0, 1.0)
   lines = m.line()
   pts = [p for seg, _, _ in lines for p in seg]
   assert not any(inside(p) for p in pts)
@@ -77,7 +84,7 @@ def test_no_line_between_different_things_or_where_nothing_is_seen():
 
 def test_back_is_drawn_within_the_screen():
   m = ParkMap()
-  m.update([4.0] * 10, 0.0, True, 0.0, 1.0)
+  m.update([4.0] * 12, 0.0, True, 0.0, 1.0)
   assert min(p[1] for seg, _, _ in m.line(back_max=2.4) for p in seg) >= -HALF_L - 2.4 - .01
 
 
@@ -92,18 +99,18 @@ def drive(m, dists, metres, reverse, steer=0.0, t0=1.0):
 def test_post_seen_by_the_rear_corner_is_remembered_along_the_door_when_reversing():
   m = ParkMap()
   near = list(FREE)
-  near[5] = .4                                               # rear right corner
+  near[6] = .4                                               # rear right corner
   t = drive(m, near, .3, True)
   drive(m, FREE, 2.0, True, t0=t)
-  right = [m.dist[k] for k in range(5, 9)]
+  right = [m.dist[k] for k in range(6, 10)]
   assert min(d for d in right if d is not None) == pytest.approx(.4, abs=.12)
-  assert all(m.dist[k] is None for k in range(14, 18))       # nothing invented on the left
+  assert all(m.dist[k] is None for k in range(16, 20))       # nothing invented on the left
 
 
 def test_memory_is_forgotten_after_a_while():
   m = ParkMap()
   near = list(FREE)
-  near[5] = .4
+  near[6] = .4
   t = drive(m, near, .3, True)
   t = drive(m, FREE, 2.0, True, t0=t)
   m.update(FREE, 0.0, True, 0.0, t + 61)
@@ -113,7 +120,7 @@ def test_memory_is_forgotten_after_a_while():
 def test_remembered_spot_goes_when_a_sensor_sees_past_it():
   m = ParkMap()
   near = list(FREE)
-  near[7] = 1.0
+  near[11] = 1.0
   m.update(near, 0.0, True, 0.0, 1.0)
   assert m.mem
   m.update(FREE, 0.0, True, 0.0, 1.1)
@@ -129,7 +136,7 @@ def test_turning_left_backwards_swings_the_front_out_to_the_right():
 
 def test_spot_directions():
   assert spot((0, 0, 90.0), 1.0) == pytest.approx((1.0, 0.0))
-  assert SENSORS[0][0] < 0 < SENSORS[4][0] and SENSORS[5][0] > 0 > SENSORS[9][0]
+  assert SENSORS[0][0] < 0 < SENSORS[5][0] and SENSORS[6][0] > 0 > SENSORS[11][0]
 
 
 # --- when it shows

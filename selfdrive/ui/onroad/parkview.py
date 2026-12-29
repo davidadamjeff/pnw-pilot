@@ -1,6 +1,6 @@
 """parkview-se: the car from above with everything it senses around it, while reversing or parking (driver 2026-12-29).
 
-Replaces the "Reverse Gear" screen. All ten parking sensors are shown whichever way the car moves, one estimated line
+Replaces the "Reverse Gear" screen. All twelve parking sensors are shown whichever way the car moves, one estimated line
 runs around the car (solid = measured now, dim = remembered or bridged along the doors), and the radar adds blue rings
 ahead. When it shows and how the line is made: controls/lib/parkview_se.py. Display only. Tap = away.
 If the sensors go silent the view is not drawn and openpilot's own screen is back.
@@ -27,8 +27,9 @@ _SHOW_BACK_M = 2.4               # straight back there is room for this much; fu
 WHITE, AMBER, RED = rl.Color(232, 232, 232, 255), rl.Color(245, 185, 60, 255), rl.Color(235, 70, 60, 255)
 GREY, DIM, BLUE = rl.Color(138, 143, 150, 255), rl.Color(187, 187, 187, 255), rl.Color(74, 168, 255, 255)
 BODY, EDGE, GLASS = rl.Color(48, 52, 58, 255), rl.Color(154, 160, 168, 255), rl.Color(20, 23, 27, 255)
-WHERE = ("fram till vänster", "fram till vänster", "fram", "fram till höger", "fram till höger",
-         "bak till höger", "bak till höger", "bak", "bak till vänster", "bak till vänster")
+WHERE = ("fram till vänster", "fram till vänster", "fram", "fram", "fram till höger", "fram till höger",
+         "bak till höger", "bak till höger", "bak", "bak", "bak till vänster", "bak till vänster")
+NEAR_M, NEAR_TEXT = 0.10, "<15"     # the sensor says "closer than I can measure"; its lowest real readings are 14-15 cm
 
 
 def color(d: float) -> rl.Color:
@@ -44,6 +45,8 @@ def text_of(d: float | None) -> str:
     return "?"                   # that bumper is silent: unknown, not free
   if d >= NOTHING_M:
     return "inget"
+  if d < NEAR_M:
+    return NEAR_TEXT
   return f"{d * 100:.0f}" if d < 2.0 else f"{d:.1f} m".replace(".", ",")
 
 
@@ -80,7 +83,7 @@ class ParkView(Widget):
       cs = sm["carState"]
       self._gear = str(cs.gearShifter)
       raw = self._mem.get("ParkSensors") if cs.vEgo < 5.0 else None
-      if not (isinstance(raw, dict) and -1.0 < now - float(raw["t"]) < _STALE_S and len(raw["d"]) == 10):
+      if not (isinstance(raw, dict) and -1.0 < now - float(raw["t"]) < _STALE_S and len(raw["d"]) == len(SENSORS)):
         raw = None
       self._data = raw
       if raw is None:
@@ -121,7 +124,7 @@ class ParkView(Widget):
     left, right, mid = rect.x + 70 * u, rect.x + rect.width - 70 * u, rect.y + rect.height * 0.5
     d, i = min((d, i) for i, d in enumerate([NOTHING_M if d is None else d for d in data["d"]]))
     if d < NOTHING_M:
-      big = f"{d * 100:.0f}" if d < 2.0 else f"{d:.1f}".replace(".", ",")
+      big = NEAR_TEXT if d < NEAR_M else f"{d * 100:.0f}" if d < 2.0 else f"{d:.1f}".replace(".", ",")
       w = self._text(big, left, mid, int(170 * u), color(d))
       self._text("cm" if d < 2.0 else "m", left + w + 16 * u, mid + 38 * u, int(74 * u), color(d))
       self._text(WHERE[i], left, mid + 120 * u, int(50 * u), DIM)
@@ -136,22 +139,21 @@ class ParkView(Widget):
     for i, (s, d) in enumerate(zip(SENSORS, dists, strict=True)):
       none = d is None or d >= NOTHING_M
       m = max(NOTHING_M if d is None else d, 0.12)
-      if i in (6, 7, 8):
+      if i in (7, 8, 9, 10):
         m = min(m, _SHOW_BACK_M)
       c = GREY if none else color(d)
       o, a = px(s), s[2] - 90.0                # raylib: degrees clockwise from the right
-      rl.draw_circle_sector(o, m * k, a - 17, a + 17, 16, fade(c, 0.10 if none else 0.16))
+      rl.draw_circle_sector(o, m * k, a - 13, a + 13, 16, fade(c, 0.10 if none else 0.16))
       if none:
-        for j in range(-15, 16, 6):            # dashed: nothing seen
+        for j in range(-12, 13, 6):            # dashed: nothing seen
           rl.draw_ring(o, m * k - 2 * u, m * k + 2 * u, a + j - 1.5, a + j + 1.5, 3, fade(c, 0.6))
       sn = math.sin(math.radians(s[2]))
       p = px(spot(s, m + (0.32 if abs(sn) > 0.3 else 0.5)))
       size, align = int((34 if none else 44) * u), 0.0 if sn > 0.3 else 1.0 if sn < -0.3 else 0.5
       if p.y > rect.y + rect.height - 24 * u or p.y < rect.y + 24 * u:
         p, align = px(spot(s, max(m - 0.5, 0.6))), 0.5
-      if i == 2 and any(abs(px((-y, HALF_L + a)).y - p.y) < 45 * u and abs(y) < 1.0 for a, y in radar):
-        p.x += 80 * u + max(px((-y, 0.0)).x - p.x for _, y in radar if abs(y) < 1.0)   # beside the radar ring, not under it
-        align = 0.0
+      if i in (2, 3) and any(abs(px((-y, HALF_L + a)).y - p.y) < 45 * u and abs(px((-y, 0.0)).x - p.x) < 80 * u for a, y in radar):
+        p.y += 62 * u if m > 1.3 else -62 * u          # inside the arc (or further out), not under the radar ring
       self._text(text_of(d), p.x, p.y, size, c, align)
 
   def _draw_line(self, px, u):

@@ -477,7 +477,7 @@ class Car:
         pass
 
   def _park_step(self, CS, RD) -> None:
-    """parkview-se: all ten parking sensors + the radar points close ahead -> the reversing view (display only)."""
+    """parkview-se: all twelve parking sensors + the radar points close ahead -> the reversing view (display only)."""
     if not hasattr(self, "_uss"):                # not a car with these sensors, or no CAN yet
       return
     if not hasattr(self, "_park"):

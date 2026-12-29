@@ -11,7 +11,7 @@ def enc(vals, counter=0):
   x = 0
   for i, v in enumerate(vals):
     x |= (v & 511) << (9 * i)
-  return x.to_bytes(6, 'little') + bytes([counter << 4, 0])
+  return (x | counter << 54).to_bytes(7, 'little') + bytes([0])
 
 
 def frames(front, rear):
@@ -29,29 +29,47 @@ def sides(lf=5.0, rf=5.0, lr=5.0, rr=5.0):
 
 
 def test_decode_roundtrip():
-  assert decode(enc([123, 500, 0, 511, 77])) == [123, 500, 0, 511, 77]
+  assert decode(enc([123, 500, 0, 511, 77, 88])) == [123, 500, 0, 511, 77, 88]
+  assert decode(enc([1, 2, 3, 4, 5, 341], counter=3)) == [1, 2, 3, 4, 5, 341]      # the counter sits right above field 6
 
 
 def test_sides_mapping_and_stale():
   s = UltrasonicSides()
-  t = feed(s, [500, 180, 500, 500, 210], [500, 230, 500, 140, 500])
+  t = feed(s, [500, 180, 500, 90, 500, 210], [500, 230, 500, 80, 500, 140])      # the middle ones are nobody's side
   d = s.sides(t)
   assert d == {"lf": 1.8, "rf": 2.1, "lr": 1.4, "rr": 2.3, "fc": 5.0}
   assert s.sides(t + 0.6) is None
 
 
+def test_all_four_side_sensors_and_corners_count():
+  for bumper, i, key in ((0, 0, "lf"), (0, 1, "lf"), (0, 4, "rf"), (0, 5, "rf"), (1, 0, "rr"), (1, 1, "rr"), (1, 4, "lr"), (1, 5, "lr")):
+    v = [[500] * 6, [500] * 6]
+    v[bumper][i] = 150
+    s = UltrasonicSides()
+    d = s.sides(feed(s, *v))
+    assert {k for k in ("lf", "rf", "lr", "rr") if d[k] < 5.0} == {key}
+    assert blindspot(d, 20.0) == (key[0] == "l", key[0] == "r")
+
+
+def test_blocked_or_unavailable_is_not_an_obstacle():
+  s = UltrasonicSides()
+  t = feed(s, [0, 511, 500, 500, 500, 500], [500] * 6)
+  assert s.sides(t)["lf"] == 5.0
+  assert s.no_reading[(USS_FRONT, 0)] and s.no_reading[(USS_FRONT, 1)] and not s.no_reading[(USS_FRONT, 2)]
+
+
 def test_single_spike_ignored():
   s = UltrasonicSides()
-  t = feed(s, [500] * 5, [500] * 5, n=4)
-  s.update(frames([60, 500, 500, 500, 500], [500] * 5), t + 0.05)
+  t = feed(s, [500] * 6, [500] * 6, n=4)
+  s.update(frames([60, 500, 500, 500, 500, 500], [500] * 6), t + 0.05)
   assert s.sides(t + 0.05)["lf"] == 5.0
-  s.update(frames([60, 500, 500, 500, 500], [500] * 5), t + 0.1)
+  s.update(frames([60, 500, 500, 500, 500, 500], [500] * 6), t + 0.1)
   assert s.sides(t + 0.1)["lf"] == 0.6
 
 
 def test_other_bus_ignored():
   s = UltrasonicSides()
-  s.update([(0, [(USS_FRONT, enc([50] * 5), 1)])], 0.0)
+  s.update([(0, [(USS_FRONT, enc([50] * 6), 1)])], 0.0)
   assert s.sides(0.0) is None
 
 

@@ -73,7 +73,7 @@ MARKERS = {
   "selfdrive/controls/lib/adjlane_shadow_se.py": ["TRACE_PATH", "trace.append(", "self.lc_crossed", "loff", "CUTIN_EDGE_FAST_M", "live_risk", "self.live = ", "class AdjLaneShadow", "cutin_nowarn"],
   "selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py": ["stop_shift=0.0", "sh0 = float(stop_shift)"],
   "selfdrive/controls/lib/ussfront_se.py": ["class UssFrontLead", "USS_MAX_V"],
-  "selfdrive/controls/lib/uss_pnw.py": ["\"fc\": r(USS_FRONT, 2)", "class UltrasonicSides", "class LeanAway", "class LeanSteer", "class CurveBias", "RELEASE_RATE", "def limits(", "class OneLineSteer"],
+  "selfdrive/controls/lib/uss_pnw.py": ["PER_BUMPER = 6", "\"fc\": r(USS_FRONT, 2)", "class UltrasonicSides", "class LeanAway", "class LeanSteer", "class CurveBias", "RELEASE_RATE", "def limits(", "class OneLineSteer"],
   "system/mapd/coverage.py": ["def country_at", "def region_name_for_gps", "euonly-se"],
   "system/mapd/europe_countries.json": ["\"DE\""],
   "selfdrive/selfdrived/selfdrived.py": ["radarse: with the opted-in Tesla radar", "XtraFollow", 'pers = "xtra"'],
