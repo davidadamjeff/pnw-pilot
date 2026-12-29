@@ -415,14 +415,36 @@ RC_HOLD_S = 2.0           # s the coast lasts after the lane change has ended
 RC_MIN_V = 15.0           # m/s (54 km/h): not in town
 
 
+# coastfree-se (driver 2026-12-29): once over the line, and the new lane is empty (70 m) or its car is faster: no more coast.
+RC_LEAD_D = 70.0          # m, a slower lead (also one only the camera sees) nearer than this keeps the coast
+
+
+def right_lane_free(info, v_ego: float, now: float, lead=None) -> bool:
+  """info: mem-param SideRadar (radard). True only when it says so now. lead: radarState.leadOne."""
+  try:
+    if lead is not None and lead.status and float(lead.dRel) < RC_LEAD_D and float(lead.vLead) < v_ego + 0.5:
+      return False
+    if not isinstance(info, dict) or not 0.0 <= now - float(info["t"]) <= 0.5 or info.get("dir") != "right" or not info.get("over"):
+      return False
+    lc = info.get("lc")
+    if lc:
+      return float(lc[1]) > v_ego + 0.5
+    return info.get("lcc") is not None and not info.get("risk") and not info.get("cut")
+  except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+    return False
+
+
 class RightLaneCoast:
   def __init__(self) -> None:
     self.hold = 0.0
+    self.free = False                          # this change: the new lane was seen free
     self.active = False
 
-  def update(self, changing_right: bool, v_ego: float, gas_pressed: bool, dt: float) -> float | None:
-    """Accel ceiling (m/s^2) or None. changing_right: the right blinker/lane change is on (pre/start/finish)."""
-    if gas_pressed or not math.isfinite(_f(v_ego)) or _f(v_ego) < RC_MIN_V:
+  def update(self, changing_right: bool, v_ego: float, gas_pressed: bool, dt: float, free: bool = False) -> float | None:
+    """Accel ceiling (m/s^2) or None. changing_right: the right blinker/lane change is on (pre/start/finish).
+    free: right_lane_free() now."""
+    self.free = changing_right and free
+    if self.free or gas_pressed or not math.isfinite(_f(v_ego)) or _f(v_ego) < RC_MIN_V:
       self.hold = 0.0
     elif changing_right:
       self.hold = RC_HOLD_S

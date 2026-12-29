@@ -118,7 +118,8 @@ def test_lclock_target_lane_follows_the_crossing(tmp_path):
   for s, crossed, lc, loff in seen:
     assert lc is not None and abs(lc[0] - 40.0) < 0.1     # always A, never B
     assert loff == 35.0                                  # B is in neither the old nor the new lane
-  assert seen[-1][2][2] == 2                             # over the line: new-lane stage
+  assert sh.live["over"] is True
+  assert seen[-1][2][2] == 1                             # lcfaint-se: never the braking stage (2), a lift-off at most
 
 
 def test_lclock_lead_in_target_lane_is_not_flagged(tmp_path):
@@ -204,3 +205,47 @@ def test_car_at_the_line_still_brakes_and_goes_first(tmp_path):
   cut = _live(tmp_path, lambda t: [(7, 20.0, -(3.75 - 0.6 * t), 22.2, 0.0), (8, 30.0, -(3.3 - 0.75 * t), 22.2, 0.0)], 15)
   assert cut[0] == 30.0 and cut[3] < CUTIN_SURE_M
   assert PnwVehicle.side_radar_cap({"t": 1.0, "cut": list(cut)}, 27.5, None, 1.0) < -0.5
+
+
+def _faint_change(sh, side, offs, tracks=lambda s: []):
+  """lcfaint-se: offs = our offset toward side per look; the model is unsure of the lines between 0.3 and 2.2 m and slides
+  them over to the next lane in small steps from 1.8 m on. Returns [(offset, crossed)]."""
+  k = 1 if side == "right" else -1
+  out, slid = [], 0.0
+  for i, s in enumerate(offs):
+    slid = min(slid + 0.8, 3.6) if s > 1.8 else 0.0
+    ys = [y - k * s + k * slid for y in (-5.4, -1.8, 1.8, 5.4)]
+    probs = [0.02] * 4 if 0.3 < s < 2.2 else PROBS
+    sh.update(100.0 + i * 0.1, 34.0, tracks(k * s), [(X, [y] * 33) for y in ys], probs, NO_LEAD, "start", side)
+    out.append((s, sh.lc_crossed))
+  return out
+
+
+def test_crossing_is_seen_with_faint_lines(tmp_path):
+  for side in ("right", "left"):
+    sh = AdjLaneShadow(str(tmp_path / "a.jsonl"))
+    out = _faint_change(sh, side, [min(i * 0.12, 3.6) for i in range(45)])
+    assert not any(c for s, c in out if s < 1.8)
+    assert out[-1][1] and sh.live["over"], side
+
+
+def test_aborted_change_with_faint_lines_is_not_a_crossing(tmp_path):
+  for side in ("right", "left"):
+    sh = AdjLaneShadow(str(tmp_path / "a.jsonl"))
+    up = [i * 0.12 for i in range(13)]                   # 1.4 m over, then back
+    out = _faint_change(sh, side, up + up[::-1] + [0.0] * 15)
+    assert not any(c for _, c in out) and not sh.live["over"], side
+    assert abs(abs(sh.lc_line) - 1.8) < 0.1              # and it follows the right line again
+
+
+def test_bookmark_car_two_lanes_over_does_not_hold_us(tmp_path):
+  """2026-12-29 15:01: the car that moved on to the next lane was taken as the car in our new lane (-0.3 for 2.4 s)."""
+  sh = AdjLaneShadow(str(tmp_path / "a.jsonl"))
+  _faint_change(sh, "right", [min(i * 0.12, 3.6) for i in range(45)], lambda s: [(242, 52.0, -(7.2 - s), 31.0, 0.0)])
+  assert sh.live["lc"] is None and sh.live["lcc"] == 1
+
+
+def test_left_change_slow_car_ahead_gives_no_lift_off_after_the_line(tmp_path):
+  sh = AdjLaneShadow(str(tmp_path / "a.jsonl"))
+  _faint_change(sh, "left", [min(i * 0.12, 3.6) for i in range(45)], lambda s: [(5, 52.0, 3.6 + s, 28.0, 0.0)])
+  assert sh.live["over"] and sh.live["lc"] is None and sh.live["lcc"] is None

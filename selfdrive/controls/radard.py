@@ -495,7 +495,7 @@ class RadarD:
                                                  "cut": [round(x, 2) for x in live["cut"]] if live.get("cut") else None,
                                                  "lc": [round(float(x), 2) for x in live["lc"]] if live.get("lc") else None,
                                                  "risk": [round(x, 2) for x in live["risk"]] if live.get("risk") else None,
-                                                 "lcc": live.get("lcc"), "dir": live.get("dir"), "loff": live.get("loff")})
+                                                 "lcc": live.get("lcc"), "dir": live.get("dir"), "over": bool(live.get("over")), "loff": live.get("loff")})
 
   def _uss_front(self, lead: dict) -> dict:
     """ussfront-se: radar -> front ultrasonic -> camera (see ussfront_se). Any error turns it off for the drive."""

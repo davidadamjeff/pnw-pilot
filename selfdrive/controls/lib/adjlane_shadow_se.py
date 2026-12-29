@@ -64,6 +64,12 @@ LIVE_LC_D_MAX = 70.0        # m, lane-change target: only the lane and the speed
 # that car as its lead (-0.9 m/s^2). The boundary line being crossed is followed by continuity, so after crossing the
 # target lane is "own", and a lead in neither the old nor the target lane is flagged (loff) for the planner.
 LC_LINE_D = 10.0            # m, distance at which the boundary line is followed
+# lcfaint-se (driver 2026-12-29 15:01, "varför höll den igen"): the model was unsure of the lines for 2.4 s half-way over
+# (prob 0.01-0.1), so the crossing was missed and a car two lanes over held us at -0.3. Its faint line still moves smoothly.
+# While unsure it also slides from one line to the next in small steps, so it is only followed the way we are moving.
+LC_FAINT_STEP = 0.5         # m between two looks (0.1 s): a faint boundary line is followed when it moves less than this
+LC_FAINT_BACK = 0.1         # m it may move the wrong way between two looks
+LC_JUMP_LOOKS = 6           # looks in a row (0.6 s) before a line that jumped the wrong way is believed (change aborted)
 NOT_OURS_T = 0.8            # s: a car in the new lane nearer than this counts at once, over the line or not
 LOFF_MARGIN = 0.6           # m beyond a lane line before a lead counts as in another lane
 LOFF_D_MAX = 90.0           # m
@@ -90,6 +96,7 @@ class AdjLaneShadow:
     self.trace_out: list[str] = []   # lanetrace-se: json lines
     self.trace_t = -1e9
     self.trace_path = TRACE_PATH if path == LOG_PATH else path + ".trace"
+    self.lc_jump = 0            # lcfaint-se: looks in a row where the line had jumped the wrong way
     self.lc_line = None         # lclock-se: model-frame y of the boundary line being crossed (at LC_LINE_D)
     self.lc_crossed = False
     self.lc_key = ("off", "none")   # chainline-se: last (lc_state, lc_dir)
@@ -112,6 +119,11 @@ class AdjLaneShadow:
     if l3 is None or not (1.5 < l3 - l2 < 6.0):
       l3 = l2 + LANE_W
     return l0, l1, l2, l3
+
+  @staticmethod
+  def faint_line(lines, d, right: bool):
+    """y at d of our lane's right / left line, however unsure the model is. None = no such line."""
+    return _interp_line(lines[2 if right else 1], d) if len(lines) >= 4 else None
 
   @staticmethod
   def classify(y, b):
@@ -140,7 +152,7 @@ class AdjLaneShadow:
     self.lc_key = (lc_state, lc_dir)
     if not lc_on or lc_dir != prev_dir or (lc_state == "pre" and prev_state != "pre"):
       # chainline-se: a new change (blinker still on after the last one, or the other side) starts from its own line
-      self.lc_line, self.lc_crossed = None, False
+      self.lc_line, self.lc_crossed, self.lc_jump = None, False, 0
     if lc_on:
       bn = self.lane_bounds(lines, probs, LC_LINE_D)
       if bn is not None:
@@ -148,9 +160,18 @@ class AdjLaneShadow:
         after = bn[1] if lc_dir == "right" else bn[2]            # where it sits once the model re-indexes
         if self.lc_line is None:
           self.lc_line = before
-        elif not self.lc_crossed and abs(after - self.lc_line) < abs(before - self.lc_line) and abs(after - self.lc_line) < 1.0:
+        da, db = abs(after - self.lc_line), abs(before - self.lc_line)
+        if not self.lc_crossed and da < db and da < 1.0:
           self.lc_crossed = True
-        self.lc_line = after if self.lc_crossed else before
+        ahead = self.lc_line - before if lc_dir == "right" else before - self.lc_line   # + = the way we are moving
+        self.lc_jump = 0 if self.lc_crossed or (db < LC_FAINT_STEP and ahead > -LC_FAINT_BACK) else self.lc_jump + 1
+        if self.lc_jump == 0 or self.lc_jump >= LC_JUMP_LOOKS:
+          self.lc_line, self.lc_jump = (after if self.lc_crossed else before), 0
+      elif self.lc_line is not None:
+        faint = self.faint_line(lines, LC_LINE_D, (lc_dir == "right") != self.lc_crossed)
+        ahead = 0.0 if faint is None else (self.lc_line - faint if lc_dir == "right" else faint - self.lc_line)
+        if faint is not None and -LC_FAINT_BACK < ahead < LC_FAINT_STEP:
+          self.lc_line = faint
     lead_id_now = int(lead[3]) if lead[0] else -1
     lead_geo = None
     trace: list = []            # lanetrace-se
@@ -230,11 +251,14 @@ class AdjLaneShadow:
     live_lc, live_lcc = None, None
     if lc_state in ("pre", "start", "finish") and lc_dir in ("left", "right"):   # whole change: keep tracking it
       stage = {"pre": 0, "start": 1, "finish": 2}[lc_state]
-      stage = 2 if self.lc_crossed else min(stage, 1)  # over the line: in the new lane now; before that never "finish"
+      # lcfaint-se: never "finish" (2: match speed, up to -1.0). In 124 logged changes the crossing was seen in 5; now that it
+      # is seen, 3 of them would have got -1.0 for the car in the new lane. Lift-off at most here, braking is the planner's.
+      stage = min(stage, 1)
       near = [c for c in lanes["own" if self.lc_crossed else lc_dir] if c[0] <= LIVE_LC_D_MAX]
       if near:
         c = min(near)
-        live_lc = (c[0], c[1], stage)
+        if not (self.lc_crossed and lc_dir == "left" and c[1] < v_ego - 0.5):   # out to the left: the planner's own lead now
+          live_lc = (c[0], c[1], stage)
       elif not slow_there and self.lane_bounds(lines, probs, 40.0) is not None:
         live_lcc = stage                               # lcboost-se: target lane seen and empty within 70 m
     ours = lc_on and not self.lc_crossed
@@ -251,7 +275,7 @@ class AdjLaneShadow:
       if y < lo - LOFF_MARGIN or y > hi + LOFF_MARGIN:
         loff = round(d, 1)
     self.live = {"cut": live_cut, "lc": live_lc, "risk": live_risk, "lcc": live_lcc, "loff": loff,
-                 "dir": lc_dir if lc_state in ("pre", "start", "finish") else None}
+                 "dir": lc_dir if lc_state in ("pre", "start", "finish") else None, "over": bool(lc_on and self.lc_crossed)}
 
     # lane change: the target lane's nearest car ahead
     if lc_state in ("pre", "start") and lc_dir in ("left", "right") and t - self.last_lc_t >= LC_PERIOD_S:

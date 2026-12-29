@@ -22,7 +22,7 @@ from openpilot.selfdrive.controls.lib.vtsc_pnw.vtsc_controller import VTSCContro
 from openpilot.selfdrive.controls.lib.speedadjust_pnw.speedadjust_controller import SpeedAdjustController  # speedadjust2pnw
 from openpilot.selfdrive.controls.lib.pnw_vehicle import PnwVehicle  # standstillsoft2pnw
 from openpilot.selfdrive.controls.lib.leadloss_pnw import LeadLossHoldShadow  # leadloss2pnw (shadow)
-from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, track_id, overtake_floor, FarLeadFilter, CalmFollow, RightLaneCoast, PassHold  # lcguard-se, overtake-se, farlead-se, calmfollow-se, rightcoast-se, passhold-se
+from openpilot.selfdrive.controls.lib.lcguard_pnw import LaneChangeLeadGuard, track_id, overtake_floor, FarLeadFilter, CalmFollow, RightLaneCoast, right_lane_free, PassHold  # lcguard-se, overtake-se, farlead-se, calmfollow-se, rightcoast-se, passhold-se
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params  # xtra-se
@@ -238,7 +238,9 @@ class LongitudinalPlanner:
       changing_right = (meta.laneChangeDirection == log.LaneChangeDirection.right and
                         meta.laneChangeState in (log.LaneChangeState.preLaneChange, log.LaneChangeState.laneChangeStarting,
                                                  log.LaneChangeState.laneChangeFinishing))
-      rc_cap = self.right_coast.update(changing_right, v_ego, bool(sm['carState'].gasPressed), self.dt)
+      free = changing_right and getattr(self, "_side_on", False) and right_lane_free(
+        self._side_mem.get("SideRadar"), v_ego, time.monotonic(), sm['radarState'].leadOne)
+      rc_cap = self.right_coast.update(changing_right, v_ego, bool(sm['carState'].gasPressed), self.dt, free)
     except Exception:
       rc_cap = None
     if rc_cap is not None:
