@@ -125,8 +125,11 @@ class RettungsgasseCard(Widget):
       r = rl.Rectangle(x, y, w, h)
       self._rects["S"] = r
       rl.draw_rectangle_rounded(r, 0.4, 10, BG)
-      tw = measure_text_cached(self.font_bold, "Rettungsgasse  ▴", 40).x
-      rl.draw_text_ex(self.font_bold, "Rettungsgasse  ▴", rl.Vector2(x + (w - tw) / 2, y + (h - 40) / 2), 40, 0, WHITE)
+      tw = measure_text_cached(self.font_bold, "Rettungsgasse", 40).x
+      tx, cy = x + (w - tw - 40) / 2, y + h / 2
+      rl.draw_text_ex(self.font_bold, "Rettungsgasse", rl.Vector2(tx, y + (h - 40) / 2), 40, 0, WHITE)
+      ax = tx + tw + 28                      # glyphs-se: drawn, the font has no such arrow
+      rl.draw_triangle(rl.Vector2(ax, cy - 9), rl.Vector2(ax - 12, cy + 9), rl.Vector2(ax + 12, cy + 9), WHITE)
       return
     if state not in ("suggest", "active"):
       return
