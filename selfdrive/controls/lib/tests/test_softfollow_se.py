@@ -209,3 +209,13 @@ def test_the_planner_drops_the_last_leads_need_when_no_lead_limits_us():
     if t >= 15:
       worst = min(worst, out)
   assert worst > -1.0
+
+
+def test_gas_limit_fades_out_instead_of_switching():
+  """gasfade-se (2026-12-29 15:06): 45 m behind a car 1.0 m/s faster at 122 km/h the gas hopped between 0.8 and 0.3."""
+  v, gas = 34.0, []
+  for i in range(61):
+    gas.append(SF.SoftFollow().update(_lead(45.0, v + i * 0.05), v, 0.8, 1.3, 0.05))
+  assert max(b - a for a, b in zip(gas, gas[1:], strict=False)) < 0.06 and gas == sorted(gas)
+  assert gas[20] < 0.45                                    # 1.0 m/s faster: held back in full, as before
+  assert abs(gas[40] - 0.8) < 1e-6                         # 2.0 m/s faster: free

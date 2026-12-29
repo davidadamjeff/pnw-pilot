@@ -28,6 +28,9 @@ COAST = 0.15                                      # m/s^2 needed: up to here lif
 COAST_A = -0.25                                   # m/s^2, lift off
 COAST_BAND_S = 0.2                                # s inside the wanted gap: full lift off
 GAS_K, GAS_G = 0.4, 0.8                           # 1/s: gas toward a car that is not pulling away
+# gasfade-se (driver 2026-12-29 15:06, "jerky"): this limit was on below 1.0 m/s and off above it, so the gas hopped 0.8 <-> 0.3
+# several times a second behind a car right at that speed. It now fades out over GAS_FREE_DV. Never more gas than before.
+GAS_FREE_DV = (1.0, 2.0)                          # m/s the lead is faster than us: full limit .. no limit
 MIN_V = 1.0                                       # m/s, below: the MPC's own stop
 MARGIN = 0.15                                     # share added to the needed decel
 NEED_FULL = (1.8, 2.5)                            # m/s^2 needed: the floor fades out, the MPC decides
@@ -251,8 +254,9 @@ class SoftFollow:
     if self._jump > 0.0:
       floor = min(floor, a_mpc)
     a = max(a_mpc, floor)
-    if a > 0.0 and vl < v_ego + 1.0:                      # no gas we would have to brake away again
-      a = min(a, max(0.0, GAS_K * (vl - v_ego) + GAS_G * (d - wanted) / max(v_ego, 5.0)))
+    if a > 0.0:                                           # no gas we would have to brake away again
+      gas = min(a, max(0.0, GAS_K * (vl - v_ego) + GAS_G * (d - wanted) / max(v_ego, 5.0)))
+      a = gas + (a - gas) * interp(vl - v_ego, GAS_FREE_DV, (0.0, 1.0))
     if self.out is not None and a > self.out and self.out < 0.0:       # let go of the brake gently
       a = min(a, self.out + (GONE_SOFTEN if self._gone and self._jump <= 0.0 and need < COAST else SOFTEN) * dt)
     if v_ego < MIN_V:
