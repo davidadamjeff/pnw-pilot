@@ -40,6 +40,9 @@ jobs:
         run: |
           git config user.name "sync-dirk bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # the README is our own (it links to Dirk's): his edits to it never conflict and never come in
+          git config merge.ours.driver true
+          mkdir -p .git/info && echo "/README.md merge=ours" >> .git/info/attributes
           git remote add dirk "$UPSTREAM"
           git fetch --no-tags --filter=blob:none dirk "$UPSTREAM_BRANCH"
           echo "old=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
