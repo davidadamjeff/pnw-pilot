@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Daily: for every watched (repo, branch, path) find the newest commit touching it. Anything newer than the
 recorded state opens ONE issue per feature, listing the new upstream commits and our files that implement the
-same feature. The state file is committed back so each change is reported once. Needs GH_TOKEN + gh CLI."""
+same feature. While that issue is still open, later changes are added to it as comments.
+The state file is committed back so each change is reported once. Needs GH_TOKEN + gh CLI."""
 import json
 import os
 import subprocess
@@ -26,6 +27,15 @@ def commits(repo, branch, path, since=None):
   if since:
     q += f"&since={since}"
   return gh(q) or []
+
+
+def open_issues():
+  """Title -> number of the newest open upstream-watch issue. Empty on failure, so a new issue is opened instead."""
+  r = subprocess.run(["gh", "issue", "list", "--state", "open", "--label", "upstream-watch", "--limit", "200",
+                      "--json", "number,title"], capture_output=True, text=True)
+  if r.returncode != 0:
+    return {}
+  return {i["title"]: i["number"] for i in sorted(json.loads(r.stdout or "[]"), key=lambda i: i["number"])}
 
 
 def main():
@@ -68,7 +78,12 @@ def main():
               "\n\n_Opened by watch-upstreams.yaml. Close it once reviewed (port, ignore, or note why)._")
       issues.append((f"Upstream change: {w['feature']} ({w['repo']})", body))
   fallback = []
+  existing = open_issues() if issues else {}
   for title, body in issues:
+    if title in existing:
+      r = subprocess.run(["gh", "issue", "comment", str(existing[title]), "--body", body], capture_output=True, text=True)
+      if r.returncode == 0:
+        continue
     r = subprocess.run(["gh", "issue", "create", "--title", title, "--body", body, "--label", "upstream-watch"],
                        capture_output=True, text=True)
     if r.returncode != 0:                     # issues disabled on the fork -> report file + failed run (email)
