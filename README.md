@@ -1,8 +1,9 @@
-# PNW Pilot — openpilot for the Pacific Northwest
+# Tesla Model S openpilot, based on PNW Pilot
 
-> **This is a personal Tesla branch (`david/3testpnw-se`)** on top of Dirk's `3testpnw`, for a 2016 Model S 75D
-> (HW3 retrofit, Bosch radar, legacy CAN). `-se` marks its own changes. Sweden-only parts (speed cameras, navigation) are in
-> [SWEDEN.md](SWEDEN.md).
+A personal, experimental [openpilot](https://github.com/commaai/openpilot) fork for one car: a **2016 Tesla Model S 75D**
+(HW3 retrofit, Bosch radar, legacy CAN). It is built on top of [Dirk Petersen's PNW Pilot](https://github.com/dirkpetersen/pnw-pilot)
+(`3testpnw`), which most of the code here comes from. Changes made here are marked `-se`. The Sweden-only parts (speed
+cameras, navigation) are in [SWEDEN.md](SWEDEN.md).
 
 ### What this branch adds for the Tesla
 
@@ -20,6 +21,12 @@ Experimental, tuned on one car. "New" = in the car and checked against recorded 
 | **Emergency lane (Rettungsgasse)** | In a standing queue, offers to move to the side of the lane. Waits for a tap. | Driven | `rgasse_pnw.py` |
 | **Leaning away from close cars** | Moves slightly within the lane when the side sensors see a car or a barrier close by. | Driven | `uss_pnw.py` |
 | **Radar map with height** | Logs standing objects beside and on our path; the Bosch radar's height field sorts out bridges and signs. Does not affect driving. | Log only | `radarmap_shadow_se.py`, `radarheight_se.py` |
+
+---
+
+## The original PNW Pilot README
+
+Everything below is Dirk Petersen's own text about PNW Pilot and his cars.
 
 **PNW Pilot** is a personal production distribution of [openpilot](https://github.com/commaai/openpilot),
 built on the [xnor-tech](https://github.com/xnor-tech) fork for its legacy Tesla (Raven) support and
