@@ -34,6 +34,12 @@ commaai/openpilot
             └─ this fork          one Model S 75D
 ```
 
+## Safety
+
+**Use at your own risk.** This is a personal project, tuned and tested on one car. It is not a product and is not made or
+approved by comma.ai, Tesla, xnor or Dirk Petersen. It is driver assistance: you watch the road and are responsible at all
+times. It can brake or steer wrong. There is no warranty.
+
 ## License
 
 openpilot is released under the MIT license. Some parts of the software are released under other licenses as specified.
