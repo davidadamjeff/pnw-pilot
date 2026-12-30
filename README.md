@@ -1,6 +1,25 @@
 # PNW Pilot — openpilot for the Pacific Northwest
 
-> 🇸🇪 **This is the Sweden branch (`david/3testpnw-se`).** What it adds on top of Dirk's `3testpnw`: see [SWEDEN.md](SWEDEN.md).
+> **This is a personal Tesla branch (`david/3testpnw-se`)** on top of Dirk's `3testpnw`, for a 2016 Model S 75D
+> (HW3 retrofit, Bosch radar, legacy CAN). `-se` marks its own changes. Sweden-only parts (speed cameras, navigation) are in
+> [SWEDEN.md](SWEDEN.md).
+
+### What this branch adds for the Tesla
+
+Experimental, tuned on one car. "New" = in the car and checked against recorded drives or by tests, but not yet confirmed on the road.
+
+| Feature | What it does | Status | Code |
+|---|---|---|---|
+| **Front ultrasonic sensor as a lead** | In a queue below 25 km/h the front sensor supplies the distance when radar and camera lose the car ahead, or see it clearly too far away. Within 0.1-0.2 m of the radar from 4.6 to 1.5 m. | Driven | `ussfront_se.py` |
+| **The Tesla's own speed limit** | Reads the limit the car shows (its map corrected by the signs its cameras read) and the median speed of other Teslas, from CAN. Catches road works the map does not know. Read-only. | Driven | `teslalimit_se.py` |
+| **View from above** | Draws the car and all 12 ultrasonic sensors while reversing or parking. | New | `parkview_se.py`, `parkview.py` |
+| **Cut-in detection** | Follows radar cars in the lanes beside us. Lifts off early, brakes only when a car is within 0.5 m of our line. False brakings in 4.7 h of logs: 59 -> 5; all 12 real cut-ins still brake. | New | `adjlane_shadow_se.py` |
+| **Lane changes** | Holds the speed when moving out to pass, rolls into a slower lane, and follows the lane line across even when the model is unsure of it. Crossing seen in 118 of 124 logged changes (before: 5). | Driven, line following new | `lcguard_pnw.py`, `adjlane_shadow_se.py` |
+| **Softer following** | One rule for braking behind a lead: uses the gap as a buffer, aims to land 2 m behind a stopped car, and brakes hard only when it must. | Driven | `softfollow_se.py` |
+| **Curve speeds from the driver** | One speed profile over the whole camera path, from the driver's own sideways acceleration at each speed. The map is only an early hint. No slowing for curves on the motorway. | Driven | `vtsc_pnw/` |
+| **Emergency lane (Rettungsgasse)** | In a standing queue, offers to move to the side of the lane. Waits for a tap. | Driven | `rgasse_pnw.py` |
+| **Leaning away from close cars** | Moves slightly within the lane when the side sensors see a car or a barrier close by. | Driven | `uss_pnw.py` |
+| **Radar map with height** | Logs standing objects beside and on our path; the Bosch radar's height field sorts out bridges and signs. Does not affect driving. | Log only | `radarmap_shadow_se.py`, `radarheight_se.py` |
 
 **PNW Pilot** is a personal production distribution of [openpilot](https://github.com/commaai/openpilot),
 built on the [xnor-tech](https://github.com/xnor-tech) fork for its legacy Tesla (Raven) support and
